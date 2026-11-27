@@ -1,12 +1,17 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Doughnut } from 'react-chartjs-2';
 import { ArcElement, Chart as ChartJS, Legend, Tooltip } from 'chart.js';
-import type { BudgetState, ExpenseEntry, Scenario } from '@/types/budget';
+import type { BankAccount, BudgetState, ExpenseEntry, Scenario } from '@/types/budget';
 import { DEFAULT_STATE } from '@/lib/default-state';
 import { calculate, formatCOP, formatNumber, parseAmount, SCENARIOS_KEY, STORAGE_KEY, THEME_KEY } from '@/lib/budget';
+import { loadWorkspace, saveAccounts, saveBudget, saveExpenses, saveScenarios } from '@/lib/api';
+import { getSupabaseBrowserClient } from '@/lib/supabase/browser';
+import type { Session } from '@supabase/supabase-js';
 import ExpenseRegister from './ExpenseRegister';
+import AccountBalances from './AccountBalances';
+import AuthPanel from './AuthPanel';
 import styles from './BudgetApp.module.scss';
 
 ChartJS.register(ArcElement, Tooltip, Legend);
@@ -16,9 +21,14 @@ export default function BudgetApp() {
   const [state, setState] = useState<BudgetState>(() => clone(DEFAULT_STATE));
   const [scenarios, setScenarios] = useState<Scenario[]>([null, null, null]);
   const [entries, setEntries] = useState<ExpenseEntry[]>([]);
-  const [view, setView] = useState<'budget' | 'expenses'>('budget');
+  const [accounts, setAccounts] = useState<BankAccount[]>([]);
+  const [view, setView] = useState<'budget' | 'expenses' | 'accounts'>('budget');
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [ready, setReady] = useState(false);
+  const [authResolved, setAuthResolved] = useState(false);
+  const [session, setSession] = useState<Session | null>(null);
+  const [workspaceError, setWorkspaceError] = useState('');
+  const loadedUserId = useRef<string | null>(null);
   const [toast, setToast] = useState('');
   const [addCategory, setAddCategory] = useState<string | null>(null);
   const [saveSlot, setSaveSlot] = useState<number | null>(null);
@@ -26,25 +36,54 @@ export default function BudgetApp() {
   const [newName, setNewName] = useState('');
   const [newAmount, setNewAmount] = useState('100000');
   const stats = useMemo(() => calculate(state), [state]);
+  const displayName = (typeof session?.user.user_metadata?.full_name === 'string' && session.user.user_metadata.full_name.trim())
+    || session?.user.email?.split('@')[0]?.replace(/[._-]+/g, ' ')
+    || 'Usuario';
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) { const parsed = JSON.parse(stored); if (typeof parsed.income === 'number' && Array.isArray(parsed.categories)) setState(parsed); }
-      const saved = JSON.parse(localStorage.getItem(SCENARIOS_KEY) || 'null');
-      if (Array.isArray(saved)) setScenarios([saved[0] || null, saved[1] || null, saved[2] || null]);
-      const savedEntries = JSON.parse(localStorage.getItem('simulador_presupuesto_movimientos_v1') || '[]');
-      if (Array.isArray(savedEntries)) setEntries(savedEntries.filter(entry => entry && typeof entry.id === 'string' && typeof entry.date === 'string' && typeof entry.amount === 'number'));
-      const storedTheme = localStorage.getItem(THEME_KEY);
-      setTheme(storedTheme === 'dark' || (!storedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light');
-    } catch { /* Se inicia con los valores base si los datos guardados no se pueden leer. */ }
-    setReady(true);
+    const storedTheme = localStorage.getItem(THEME_KEY);
+    setTheme(storedTheme === 'dark' || (!storedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light');
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) { setAuthResolved(true); return; }
+    let active = true;
+    supabase.auth.getSession().then(({ data }) => { if (active) { setSession(data.session); setAuthResolved(true); } });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => { setSession(nextSession); setAuthResolved(true); });
+    return () => { active = false; subscription.unsubscribe(); };
   }, []);
 
-  useEffect(() => { if (ready) localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }, [state, ready]);
-  useEffect(() => { if (ready) localStorage.setItem(SCENARIOS_KEY, JSON.stringify(scenarios)); }, [scenarios, ready]);
-  useEffect(() => { if (ready) localStorage.setItem('simulador_presupuesto_movimientos_v1', JSON.stringify(entries)); }, [entries, ready]);
-  useEffect(() => { document.documentElement.dataset.theme = theme; if (ready) localStorage.setItem(THEME_KEY, theme); }, [theme, ready]);
+  useEffect(() => {
+    if (!session) { loadedUserId.current = null; setReady(false); return; }
+    if (loadedUserId.current === session.user.id && ready) return;
+    let active = true;
+    setReady(false);
+    setWorkspaceError('');
+    loadWorkspace(session.access_token).then(remote => {
+      if (!active) return;
+      let localBudget: BudgetState | null = null; let localAccounts: BankAccount[] = []; let localEntries: ExpenseEntry[] = []; let localScenarios: Scenario[] = [null, null, null];
+      try {
+        const stored = localStorage.getItem(STORAGE_KEY); if (stored) { const parsed = JSON.parse(stored); if (typeof parsed.income === 'number' && Array.isArray(parsed.categories)) localBudget = parsed as BudgetState; }
+        const saved = JSON.parse(localStorage.getItem(SCENARIOS_KEY) || 'null'); if (Array.isArray(saved)) localScenarios = [saved[0] || null, saved[1] || null, saved[2] || null];
+        const savedEntries = JSON.parse(localStorage.getItem('simulador_presupuesto_movimientos_v1') || '[]'); if (Array.isArray(savedEntries)) localEntries = savedEntries.filter(entry => entry && typeof entry.id === 'string' && typeof entry.date === 'string' && typeof entry.amount === 'number');
+        const savedAccounts = JSON.parse(localStorage.getItem('simulador_presupuesto_cuentas_v1') || '[]'); if (Array.isArray(savedAccounts)) localAccounts = savedAccounts.filter(account => account && typeof account.id === 'string' && typeof account.name === 'string' && typeof account.balance === 'number');
+      } catch { /* Fall back to the default values if local data cannot be read. */ }
+      const firstSync = remote.budget === null;
+      const migrateLocal = firstSync && localStorage.getItem('simulador_presupuesto_migracion_nube_v1') !== 'true';
+      if (migrateLocal) localStorage.setItem('simulador_presupuesto_migracion_nube_v1', 'true');
+      setState(remote.budget || (migrateLocal ? localBudget : null) || clone(DEFAULT_STATE));
+      setAccounts(migrateLocal ? localAccounts : remote.accounts);
+      setEntries(migrateLocal ? localEntries : remote.expenses);
+      setScenarios(migrateLocal ? localScenarios : remote.scenarios);
+      loadedUserId.current = session.user.id;
+      setReady(true);
+    }).catch(error => { if (active) setWorkspaceError(error instanceof Error ? error.message : 'No se pudieron cargar tus datos.'); });
+    return () => { active = false; };
+  }, [session]);
+
+  useEffect(() => { if (!ready || !session) return; const timer = window.setTimeout(() => { saveBudget(session.access_token, state).catch(error => setToast(error.message)); }, 450); return () => window.clearTimeout(timer); }, [state, ready, session]);
+  useEffect(() => { if (!ready || !session) return; const timer = window.setTimeout(() => { saveAccounts(session.access_token, accounts).catch(error => setToast(error.message)); }, 450); return () => window.clearTimeout(timer); }, [accounts, ready, session]);
+  useEffect(() => { if (!ready || !session) return; const timer = window.setTimeout(() => { saveExpenses(session.access_token, entries).catch(error => setToast(error.message)); }, 450); return () => window.clearTimeout(timer); }, [entries, ready, session]);
+  useEffect(() => { if (!ready || !session) return; const timer = window.setTimeout(() => { saveScenarios(session.access_token, scenarios).catch(error => setToast(error.message)); }, 450); return () => window.clearTimeout(timer); }, [scenarios, ready, session]);
+  useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem(THEME_KEY, theme); }, [theme]);
   useEffect(() => { if (!toast) return; const timer = window.setTimeout(() => setToast(''), 2800); return () => window.clearTimeout(timer); }, [toast]);
 
   const updateItem = (catId: string, itemId: string, amount: number) => setState(prev => ({ ...prev, categories: prev.categories.map(cat => cat.id !== catId ? cat : { ...cat, items: cat.items.map(item => item.id !== itemId ? item : { ...item, amount }) }) }));
@@ -66,11 +105,15 @@ export default function BudgetApp() {
   };
   const saveSlotOpen = (index: number) => { setSaveSlot(index); setScenarioName(scenarios[index]?.name || ['Mes normal', 'Mes con compras', 'Ahorro máximo'][index]); };
 
+  if (!authResolved) return <div className={styles.loading}>Conectando con Supabase…</div>;
+  if (!session) return <AuthPanel configured={Boolean(getSupabaseBrowserClient())} />;
+  if (!ready) return <div className={styles.loading}>{workspaceError || 'Cargando tus datos…'}{workspaceError && <p>Confirma que ejecutaste supabase/schema.sql y que las credenciales de Supabase son correctas. Después recarga la página.</p>}</div>;
+
   return <div className={styles.app}>
-    <header className={styles.topbar}><div className={styles.topbarInner}><div className={styles.brand}><div className={styles.brandIcon}>$</div><div><h1>Simulador de Presupuesto</h1><p>Guardado automático local · Pesos Colombianos (COP)</p></div></div><div className={styles.actions}><button onClick={copySummary}>Copiar resumen</button><button onClick={exportCSV}>Descargar CSV</button><button className={styles.reset} onClick={() => { setState(clone(DEFAULT_STATE)); setToast('Valores base restaurados'); }}>Restaurar base</button><button className={styles.themeButton} aria-label="Cambiar tema" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? '☀' : '☾'}</button></div></div></header>
+    <header className={styles.topbar}><div className={styles.topbarInner}><div className={styles.brand}><div className={styles.brandIcon}>$</div><div><h1>Simulador de Presupuesto</h1><p>Hola, {displayName} · Datos sincronizados</p></div></div><div className={styles.actions}><button onClick={copySummary}>Copiar resumen</button><button onClick={exportCSV}>Descargar CSV</button><button className={styles.reset} onClick={() => { setState(clone(DEFAULT_STATE)); setToast('Valores base restaurados'); }}>Restaurar base</button><button onClick={() => getSupabaseBrowserClient()?.auth.signOut()}>Cerrar sesión</button><button className={styles.themeButton} aria-label="Cambiar tema" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? '☀' : '☾'}</button></div></div></header>
     <main className={styles.main}>
-      <nav className={styles.tabs} aria-label="Secciones del presupuesto"><button className={view === 'budget' ? styles.activeTab : ''} onClick={() => setView('budget')}>Presupuesto</button><button className={view === 'expenses' ? styles.activeTab : ''} onClick={() => setView('expenses')}>Registro de gastos <span>{entries.length}</span></button></nav>
-      {view === 'expenses' ? <ExpenseRegister categories={state.categories} entries={entries} onAdd={addExpense} onDelete={id => { setEntries(prev => prev.filter(entry => entry.id !== id)); setToast('Gasto eliminado'); }} /> : <>
+      <nav className={styles.tabs} aria-label="Secciones del presupuesto"><button className={view === 'budget' ? styles.activeTab : ''} onClick={() => setView('budget')}>Presupuesto</button><button className={view === 'expenses' ? styles.activeTab : ''} onClick={() => setView('expenses')}>Registro de gastos <span>{entries.length}</span></button><button className={view === 'accounts' ? styles.activeTab : ''} onClick={() => setView('accounts')}>Cuentas y patrimonio</button></nav>
+      {view === 'expenses' ? <ExpenseRegister categories={state.categories} entries={entries} onAdd={addExpense} onDelete={id => { setEntries(prev => prev.filter(entry => entry.id !== id)); setToast('Gasto eliminado'); }} /> : view === 'accounts' ? <AccountBalances accounts={accounts} onChange={setAccounts} /> : <>
       <section className={styles.topGrid}>
         <article className={`${styles.card} ${styles.incomeCard}`}><div><div className={styles.cardHeading}><label htmlFor="income">INGRESO NETO MENSUAL</label><span className={styles.saved}>● Guardado auto</span></div><div className={styles.incomeInput}><span>$</span><input id="income" inputMode="numeric" value={formatNumber(state.income)} onChange={e => changeIncome(parseAmount(e.target.value))} /><small>COP</small></div></div><div className={styles.quick}><span>Ajuste rápido:</span><div>{[-100000, 100000, 500000].map(value => <button key={value} onClick={() => changeIncome(state.income + value)}>{value < 0 ? '-' : '+'}{Math.abs(value / 1000)}k</button>)}<button className={styles.baseButton} onClick={() => changeIncome(4900000)}>$4.9M</button></div></div></article>
         <article className={`${styles.card} ${styles.scenariosCard}`}><div className={styles.sectionHeading}><div><h2>▣　Escenarios personalizados</h2><p>Guarda hasta 3 configuraciones de mes para compararlas cuando quieras.</p></div></div><div className={styles.scenarios}>{scenarios.map((scenario, index) => <div key={index} className={styles.scenario}>{scenario ? <><div className={styles.scenarioName}>{scenario.name}<button aria-label="Eliminar escenario" onClick={() => setScenarios(prev => prev.map((item, i) => i === index ? null : item))}>×</button></div><p>Ahorro: <strong className={scenario.state.income - calculate(scenario.state).totalExpenses >= 0 ? styles.positive : styles.negative}>{formatCOP(scenario.state.income - calculate(scenario.state).totalExpenses)}</strong></p><div className={styles.scenarioActions}><button onClick={() => { setState(clone(scenario.state)); setToast(`Escenario «${scenario.name}» cargado`); }}>Cargar</button><button onClick={() => saveSlotOpen(index)} title="Sobrescribir">Guardar</button></div></> : <button className={styles.emptySlot} onClick={() => saveSlotOpen(index)}><b>＋ Guardar escenario {index + 1}</b><small>Espacio disponible</small></button>}</div>)}</div></article>

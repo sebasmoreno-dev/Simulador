@@ -1,3 +1,3 @@
-// Permite importar hojas Sass como efectos secundarios desde los layouts de Next.js.
+// Allow Sass stylesheets to be imported as side effects from Next.js layouts.
 declare module '*.scss';
 declare module '*.css';

@@ -1,8 +1,35 @@
-node_modules/
-.next/
-out/
-*.log
+# Dependencies
+/node_modules/
+/.pnp
+.pnp.*
+
+# Next.js build output
+/.next/
+/out/
+/build/
+
+# Test output and tool caches
+/coverage/
+/.turbo/
 *.tsbuildinfo
-.vercel/
+
+# Vercel local project metadata
+/.vercel/
+
+# Supabase CLI temporary local state (keep schema.sql and migrations tracked)
+/supabase/.temp/
+/supabase/.branches/
+
+# Environment files and credentials; keep the safe template
 .env*
 !.env.example
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# OS files
+.DS_Store
+Thumbs.db
