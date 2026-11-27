@@ -1,0 +1,1235 @@
+<!DOCTYPE html>
+<html lang="es" class="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador de Presupuesto Mensual (COP)</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <!-- Chart.js para gráficos interactivos -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <!-- Phosphor Icons -->
+  <script src="https://unpkg.com/@phosphor-icons/web"></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              50: '#eff6ff',
+              100: '#dbeafe',
+              500: '#3b82f6',
+              600: '#2563eb',
+              700: '#1d4ed8',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    /* Personalización de barras deslizantes (range sliders) */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 6px;
+      border-radius: 999px;
+      background: #e2e8f0;
+    }
+
+    .dark input[type="range"]::-webkit-slider-runnable-track {
+      background: #334155;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 18px;
+      width: 18px;
+      border-radius: 50%;
+      background: #2563eb;
+      border: 2px solid #ffffff;
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25);
+      margin-top: -6px;
+      transition: transform 0.15s ease, background-color 0.15s ease;
+    }
+
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+      background: #1d4ed8;
+    }
+
+    .dark input[type="range"]::-webkit-slider-thumb {
+      border-color: #0f172a;
+      background: #3b82f6;
+    }
+
+    /* Ocultar flechas de input number */
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    input[type="number"] {
+      -moz-appearance: textfield;
+    }
+
+    /* Animación suave para notificaciones */
+    @keyframes slideUp {
+      from { opacity: 0; transform: translateY(16px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .toast-enter {
+      animation: slideUp 0.25s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 dark:bg-slate-950 dark:text-slate-100 transition-colors duration-200 min-h-screen flex flex-col">
+
+  <!-- Barra Superior de Navegación -->
+  <header class="sticky top-0 z-30 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm shadow-blue-600/30">
+          <i class="ph-bold ph-wallet text-xl"></i>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold tracking-tight leading-tight">Simulador de Presupuesto</h1>
+          <p class="text-xs text-slate-500 dark:text-slate-400 hidden sm:block">Guardado automático local • Pesos Colombianos (COP)</p>
+        </div>
+      </div>
+
+      <!-- Acciones Rápidas en Header -->
+      <div class="flex items-center gap-2 sm:gap-3">
+        <button id="btnCopySummary" title="Copiar resumen al portapapeles" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition">
+          <i class="ph ph-copy text-base"></i>
+          <span class="hidden md:inline">Copiar</span>
+        </button>
+
+        <button id="btnExportCSV" title="Descargar reporte en CSV" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition">
+          <i class="ph ph-download-simple text-base"></i>
+          <span class="hidden md:inline">CSV</span>
+        </button>
+
+        <button id="btnResetDefault" title="Restaurar valores base ($4.900.000)" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/60 text-amber-700 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/50 transition">
+          <i class="ph ph-arrow-counter-clockwise text-base"></i>
+          <span class="hidden sm:inline">Restaurar base</span>
+        </button>
+
+        <button id="btnToggleTheme" aria-label="Cambiar tema claro u oscuro" class="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition">
+          <i id="themeIcon" class="ph ph-moon text-lg"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Contenido Principal -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+
+    <!-- Sección 1: Ingreso Neto y Escenarios Guardados -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
+      <!-- Tarjeta de Ingreso Mensual -->
+      <div class="lg:col-span-5 bg-white dark:bg-slate-900 rounded-2xl p-5 sm:p-6 border border-slate-200/80 dark:border-slate-800 shadow-sm flex flex-col justify-between">
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <label for="incomeInput" class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Ingreso Neto Mensual
+            </label>
+            <span class="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-0.5 rounded-full">
+              <i class="ph-fill ph-check-circle"></i> Guardado auto
+            </span>
+          </div>
+          <div class="relative mt-2">
+            <span class="absolute inset-y-0 left-0 pl-4 flex items-center text-slate-400 font-bold text-xl">$</span>
+            <input
+              type="text"
+              id="incomeInput"
+              inputmode="numeric"
+              class="w-full pl-9 pr-16 py-3 text-2xl sm:text-3xl font-extrabold rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white transition"
+              value="4.900.000"
+            />
+            <span class="absolute inset-y-0 right-0 pr-4 flex items-center text-xs font-semibold text-slate-400">COP</span>
+          </div>
+        </div>
+
+        <!-- Botones de ajuste rápido de ingreso -->
+        <div class="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+          <span class="text-xs text-slate-500 dark:text-slate-400">Ajuste rápido:</span>
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="adjustIncome(-100000)" class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 transition">-100k</button>
+            <button type="button" onclick="adjustIncome(100000)" class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 transition">+100k</button>
+            <button type="button" onclick="adjustIncome(500000)" class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 transition">+500k</button>
+            <button type="button" onclick="setBaseIncome()" class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 text-blue-600 dark:text-blue-400 transition">$4.9M</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tarjeta de Gestión de Escenarios (Hasta 3 perfiles) -->
+      <div class="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl p-5 sm:p-6 border border-slate-200/80 dark:border-slate-800 shadow-sm flex flex-col justify-between">
+        <div class="flex items-center justify-between gap-2 mb-3">
+          <div>
+            <h2 class="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+              <i class="ph-duotone ph-bookmarks text-blue-600 text-lg"></i>
+              Escenarios Personalizados
+            </h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Guarda hasta 3 configuraciones de mes para compararlas cuando quieras.</p>
+          </div>
+        </div>
+
+        <div id="scenariosGrid" class="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-1">
+          <!-- Renderizado dinámicamente por JS -->
+        </div>
+      </div>
+    </section>
+
+    <!-- Sección 2: KPI Cards (Resumen en tiempo real) -->
+    <section class="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
+      <!-- KPI 1: Excedente / Ahorro Mensual -->
+      <div id="kpiSavingsCard" class="bg-white dark:bg-slate-900 rounded-2xl p-5 sm:p-6 border border-slate-200/80 dark:border-slate-800 shadow-sm relative overflow-hidden">
+        <div class="flex items-start justify-between">
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Excedente / Ahorro Libre</p>
+            <p id="kpiSavingsAmount" class="text-2xl sm:text-3xl font-extrabold mt-1.5 text-emerald-600 dark:text-emerald-400">$1.382.000</p>
+          </div>
+          <div id="kpiSavingsIconWrap" class="w-11 h-11 rounded-xl bg-emerald-50 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+            <i class="ph-duotone ph-piggy-bank text-2xl"></i>
+          </div>
+        </div>
+        <div class="mt-4 flex items-center gap-2">
+          <span id="kpiHealthBadge" class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+            Salud financiera óptima
+          </span>
+          <span id="kpiAnnualProjection" class="text-xs text-slate-500 dark:text-slate-400">~$16.58M / año</span>
+        </div>
+      </div>
+
+      <!-- KPI 2: Tasa de Ahorro vs Meta 20% -->
+      <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 sm:p-6 border border-slate-200/80 dark:border-slate-800 shadow-sm">
+        <div class="flex items-start justify-between">
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Tasa de Ahorro Actual</p>
+            <div class="flex items-baseline gap-2 mt-1.5">
+              <p id="kpiSavingsRate" class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">28.2%</p>
+              <span class="text-xs font-medium text-slate-500 dark:text-slate-400">Meta: 20.0%</span>
+            </div>
+          </div>
+          <div class="w-11 h-11 rounded-xl bg-blue-50 dark:bg-blue-950/70 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+            <i class="ph-duotone ph-chart-line-up text-2xl"></i>
+          </div>
+        </div>
+        <!-- Barra de progreso de tasa de ahorro -->
+        <div class="mt-4">
+          <div class="w-full h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden relative">
+            <div id="savingsRateBar" class="h-full bg-blue-600 rounded-full transition-all duration-300" style="width: 28.2%"></div>
+          </div>
+          <p id="kpiRateFeedback" class="text-xs text-slate-500 dark:text-slate-400 mt-1.5">Superas la meta recomendada del 20% por +8.2%</p>
+        </div>
+      </div>
+
+      <!-- KPI 3: Gastos Totales Mensuales -->
+      <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 sm:p-6 border border-slate-200/80 dark:border-slate-800 shadow-sm">
+        <div class="flex items-start justify-between">
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Gastos Totales Mensuales</p>
+            <p id="kpiTotalExpenses" class="text-2xl sm:text-3xl font-extrabold mt-1.5 text-slate-900 dark:text-white">$3.518.000</p>
+          </div>
+          <div class="w-11 h-11 rounded-xl bg-indigo-50 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+            <i class="ph-duotone ph-receipt text-2xl"></i>
+          </div>
+        </div>
+        <div class="mt-4">
+          <div class="w-full h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+            <div id="expensesRatioBar" class="h-full bg-indigo-500 rounded-full transition-all duration-300" style="width: 71.8%"></div>
+          </div>
+          <p id="kpiExpensesPercent" class="text-xs text-slate-500 dark:text-slate-400 mt-1.5">Consumes el 71.8% de tus ingresos netos</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Sección 3: Controles de Categorías (Izquierda) y Visualización Gráfica (Derecha) -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+      <!-- Columna Izquierda (7 cols): Categorías y Rubros -->
+      <div class="lg:col-span-7 space-y-5" id="categoriesContainer">
+        <!-- Renderizado dinámico de tarjetas de categoría -->
+      </div>
+
+      <!-- Columna Derecha (5 cols): Gráficos y Regla 50/30/20 -->
+      <div class="lg:col-span-5 space-y-6 lg:sticky lg:top-24">
+
+        <!-- Gráfico de Dona Interactivo -->
+        <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 sm:p-6 border border-slate-200/80 dark:border-slate-800 shadow-sm">
+          <div class="flex items-center justify-between mb-4">
+            <div>
+              <h3 class="text-base font-bold text-slate-900 dark:text-white">Distribución del Ingreso</h3>
+              <p class="text-xs text-slate-500 dark:text-slate-400">Porcentaje asignado a cada bloque y ahorro</p>
+            </div>
+            <i class="ph-duotone ph-chart-donut text-2xl text-blue-600"></i>
+          </div>
+
+          <div class="relative h-64 w-full flex items-center justify-center">
+            <canvas id="budgetDonutChart"></canvas>
+            <!-- Texto central de la dona -->
+            <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+              <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Ingreso</span>
+              <span id="donutCenterTotal" class="text-sm sm:text-base font-extrabold text-slate-800 dark:text-slate-100">$4.900.000</span>
+            </div>
+          </div>
+
+          <!-- Leyenda personalizada -->
+          <div id="customChartLegend" class="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+            <!-- Generada por JS -->
+          </div>
+        </div>
+
+        <!-- Comparativa Regla 50 / 30 / 20 -->
+        <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 sm:p-6 border border-slate-200/80 dark:border-slate-800 shadow-sm">
+          <div class="flex items-center justify-between mb-1">
+            <h3 class="text-base font-bold text-slate-900 dark:text-white">Análisis Regla 50 / 30 / 20</h3>
+            <span class="text-xs font-medium px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">Referencia</span>
+          </div>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mb-5">Compara tu distribución actual frente al estándar financiero recomendado.</p>
+
+          <div class="space-y-5">
+            <!-- Bloque 50%: Esenciales -->
+            <div>
+              <div class="flex justify-between text-xs font-semibold mb-1.5">
+                <span class="flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full bg-blue-600"></span>
+                  Gastos Esenciales (Vivienda + Comida/Transp.)
+                </span>
+                <span id="rule50Label" class="text-slate-700 dark:text-slate-200">47.9% / 50%</span>
+              </div>
+              <div class="w-full h-3 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden relative">
+                <!-- Marcador del 50% -->
+                <div class="absolute top-0 bottom-0 left-1/2 w-0.5 bg-slate-400 dark:bg-slate-500 z-10" title="Meta 50%"></div>
+                <div id="rule50Bar" class="h-full bg-blue-600 rounded-full transition-all duration-300" style="width: 47.9%"></div>
+              </div>
+              <div class="flex justify-between text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                <span id="rule50Current">Actual: $2.348.000</span>
+                <span id="rule50Ideal">Ideal máx: $2.450.000</span>
+              </div>
+            </div>
+
+            <!-- Bloque 30%: Estilo de Vida -->
+            <div>
+              <div class="flex justify-between text-xs font-semibold mb-1.5">
+                <span class="flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+                  Estilo de Vida (Suplementos, Ropa, Ocio)
+                </span>
+                <span id="rule30Label" class="text-slate-700 dark:text-slate-200">23.9% / 30%</span>
+              </div>
+              <div class="w-full h-3 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden relative">
+                <!-- Marcador del 30% -->
+                <div class="absolute top-0 bottom-0 left-[30%] w-0.5 bg-slate-400 dark:bg-slate-500 z-10" title="Meta 30%"></div>
+                <div id="rule30Bar" class="h-full bg-amber-500 rounded-full transition-all duration-300" style="width: 23.9%"></div>
+              </div>
+              <div class="flex justify-between text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                <span id="rule30Current">Actual: $1.170.000</span>
+                <span id="rule30Ideal">Ideal máx: $1.470.000</span>
+              </div>
+            </div>
+
+            <!-- Bloque 20%: Ahorro -->
+            <div>
+              <div class="flex justify-between text-xs font-semibold mb-1.5">
+                <span class="flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+                  Ahorro e Inversión
+                </span>
+                <span id="rule20Label" class="text-slate-700 dark:text-slate-200">28.2% / 20%</span>
+              </div>
+              <div class="w-full h-3 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden relative">
+                <!-- Marcador del 20% -->
+                <div class="absolute top-0 bottom-0 left-[20%] w-0.5 bg-slate-400 dark:bg-slate-500 z-10" title="Meta 20%"></div>
+                <div id="rule20Bar" class="h-full bg-emerald-500 rounded-full transition-all duration-300" style="width: 28.2%"></div>
+              </div>
+              <div class="flex justify-between text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                <span id="rule20Current">Actual: $1.382.000</span>
+                <span id="rule20Ideal">Ideal mín: $980.000</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal para agregar nuevo rubro -->
+  <div id="addItemModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 border border-slate-200 dark:border-slate-800 shadow-xl">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-lg font-bold text-slate-900 dark:text-white">Agregar nuevo gasto</h3>
+        <button onclick="closeAddItemModal()" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800">
+          <i class="ph ph-x text-lg"></i>
+        </button>
+      </div>
+      <form id="addItemForm" class="space-y-4">
+        <input type="hidden" id="modalCategoryId" />
+        <div>
+          <label for="newItemName" class="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">Nombre del rubro</label>
+          <input type="text" id="newItemName" required placeholder="Ej. Proteína Whey, Parqueadero, Mascota..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div>
+          <label for="newItemAmount" class="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">Valor mensual (COP)</label>
+          <div class="relative">
+            <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 font-semibold">$</span>
+            <input type="number" id="newItemAmount" required min="0" step="5000" value="100000" class="w-full pl-8 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button type="button" onclick="closeAddItemModal()" class="px-4 py-2 text-sm font-medium rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 transition">Cancelar</button>
+          <button type="submit" class="px-4 py-2 text-sm font-semibold rounded-xl bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition">Agregar rubro</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal para guardar escenario -->
+  <div id="saveScenarioModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 border border-slate-200 dark:border-slate-800 shadow-xl">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-lg font-bold text-slate-900 dark:text-white">Guardar escenario actual</h3>
+        <button onclick="closeSaveScenarioModal()" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800">
+          <i class="ph ph-x text-lg"></i>
+        </button>
+      </div>
+      <form id="saveScenarioForm" class="space-y-4">
+        <input type="hidden" id="scenarioSlotIndex" />
+        <div>
+          <label for="scenarioNameInput" class="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">Nombre del escenario</label>
+          <input type="text" id="scenarioNameInput" required maxlength="28" placeholder="Ej. Mes normal, Ahorro máximo, Compras..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button type="button" onclick="closeSaveScenarioModal()" class="px-4 py-2 text-sm font-medium rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 transition">Cancelar</button>
+          <button type="submit" class="px-4 py-2 text-sm font-semibold rounded-xl bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition">Guardar escenario</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Contenedor de Notificaciones (Toast) -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Lógica de la Aplicación -->
+  <script>
+    // =========================================================================
+    // 1. CONFIGURACIÓN INICIAL Y ESTADO POR DEFECTO
+    // =========================================================================
+    const STORAGE_KEY = 'simulador_presupuesto_cop_v1';
+    const SCENARIOS_KEY = 'simulador_presupuesto_escenarios_v1';
+    const THEME_KEY = 'simulador_presupuesto_theme_v1';
+
+    const DEFAULT_STATE = {
+      income: 4900000,
+      categories: [
+        {
+          id: 'vivienda_servicios',
+          name: 'Vivienda y Servicios',
+          ruleType: 'essential', // Pertenece al 50%
+          color: '#2563eb', // Azul
+          icon: 'ph-house-line',
+          open: true,
+          items: [
+            { id: 'arriendo', name: 'Arriendo y administración', amount: 1050000, max: 2500000 },
+            { id: 'servicios', name: 'Servicios públicos (luz, agua, gas)', amount: 378000, max: 800000 },
+            { id: 'internet_movil', name: 'Internet hogar y plan celular', amount: 120000, max: 400000 }
+          ]
+        },
+        {
+          id: 'alimentacion_transporte',
+          name: 'Alimentación y Transporte',
+          ruleType: 'essential', // Pertenece al 50%
+          color: '#0d9488', // Verde azulado (Teal)
+          icon: 'ph-shopping-cart',
+          open: true,
+          items: [
+            { id: 'mercado', name: 'Mercado y alimentación en casa', amount: 650000, max: 1600000 },
+            { id: 'transporte', name: 'Transporte / Gasolina / Mantenimiento', amount: 150000, max: 800000 }
+          ]
+        },
+        {
+          id: 'estilo_vida',
+          name: 'Suplementos, Ropa y Estilo de Vida',
+          ruleType: 'lifestyle', // Pertenece al 30%
+          color: '#f59e0b', // Ámbar
+          icon: 'ph-barbell',
+          open: true,
+          items: [
+            { id: 'suplementos', name: 'Suplementos deportivos y gimnasio', amount: 280000, max: 900000 },
+            { id: 'ropa', name: 'Ropa y calzado', amount: 300000, max: 1200000 },
+            { id: 'ocio', name: 'Salidas, restaurantes y ocio', amount: 550000, max: 1500000 },
+            { id: 'varios', name: 'Suscripciones y gastos varios', amount: 340000, max: 1000000 }
+          ]
+        }
+      ]
+    };
+
+    let appState = loadState();
+    let savedScenarios = loadScenarios();
+    let donutChart = null;
+
+    // =========================================================================
+    // 2. UTILIDADES DE FORMATO Y PERSISTENCIA
+    // =========================================================================
+    function formatCOP(value) {
+      const isNegative = value < 0;
+      const absVal = Math.round(Math.abs(value));
+      const formatted = absVal.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+      return (isNegative ? '-$' : '$') + formatted;
+    }
+
+    function formatNumberOnly(value) {
+      const absVal = Math.max(0, Math.round(value));
+      return absVal.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    }
+
+    function parseNumberInput(str) {
+      const clean = String(str).replace(/[^\d]/g, '');
+      return clean ? parseInt(clean, 10) : 0;
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed.income === 'number' && Array.isArray(parsed.categories)) {
+            return parsed;
+          }
+        }
+      } catch (e) {
+        console.warn('Error leyendo localStorage:', e);
+      }
+      return JSON.parse(JSON.stringify(DEFAULT_STATE));
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+      } catch (e) {
+        console.warn('No se pudo guardar en localStorage:', e);
+      }
+    }
+
+    function loadScenarios() {
+      try {
+        const raw = localStorage.getItem(SCENARIOS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length === 3) return parsed;
+        }
+      } catch (e) {}
+      return [null, null, null];
+    }
+
+    function saveScenariosToStorage() {
+      try {
+        localStorage.setItem(SCENARIOS_KEY, JSON.stringify(savedScenarios));
+      } catch (e) {}
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      const toast = document.createElement('div');
+      const colors = {
+        info: 'bg-slate-900 dark:bg-slate-800 text-white border-slate-700',
+        success: 'bg-emerald-600 text-white border-emerald-500',
+        warning: 'bg-amber-600 text-white border-amber-500'
+      };
+      toast.className = `toast-enter pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs sm:text-sm font-medium ${colors[type] || colors.info}`;
+      toast.innerHTML = `<i class="ph-fill ph-check-circle text-lg"></i><span>${message}</span>`;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(10px)';
+        toast.style.transition = 'all 0.2s ease';
+        setTimeout(() => toast.remove(), 220);
+      }, 2800);
+    }
+
+    // =========================================================================
+    // 3. CÁLCULOS FINANCIEROS Y ACTUALIZACIÓN DE INTERFAZ
+    // =========================================================================
+    function calculateTotals() {
+      const income = appState.income || 0;
+      let totalExpenses = 0;
+      let essentialExpenses = 0;
+      let lifestyleExpenses = 0;
+
+      const categoryTotals = appState.categories.map(cat => {
+        const sum = cat.items.reduce((acc, item) => acc + (Number(item.amount) || 0), 0);
+        totalExpenses += sum;
+        if (cat.ruleType === 'essential') {
+          essentialExpenses += sum;
+        } else {
+          lifestyleExpenses += sum;
+        }
+        return {
+          id: cat.id,
+          name: cat.name,
+          color: cat.color,
+          total: sum
+        };
+      });
+
+      const savings = income - totalExpenses;
+      const savingsRate = income > 0 ? (savings / income) * 100 : 0;
+      const expensesRatio = income > 0 ? (totalExpenses / income) * 100 : 0;
+
+      return {
+        income,
+        totalExpenses,
+        essentialExpenses,
+        lifestyleExpenses,
+        savings,
+        savingsRate,
+        expensesRatio,
+        categoryTotals
+      };
+    }
+
+    function updateDashboard() {
+      const stats = calculateTotals();
+      saveState();
+
+      // 1. Actualizar KPI 1: Excedente / Ahorro Libre
+      const savingsAmountEl = document.getElementById('kpiSavingsAmount');
+      const healthBadgeEl = document.getElementById('kpiHealthBadge');
+      const annualProjEl = document.getElementById('kpiAnnualProjection');
+      const savingsIconWrap = document.getElementById('kpiSavingsIconWrap');
+
+      savingsAmountEl.textContent = formatCOP(stats.savings);
+      annualProjEl.textContent = `${formatCOP(stats.savings * 12)} / año`;
+
+      if (stats.savings < 0) {
+        savingsAmountEl.className = 'text-2xl sm:text-3xl font-extrabold mt-1.5 text-rose-600 dark:text-rose-400';
+        savingsIconWrap.className = 'w-11 h-11 rounded-xl bg-rose-50 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center';
+        healthBadgeEl.className = 'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300';
+        healthBadgeEl.textContent = 'Déficit mensual';
+      } else if (stats.savingsRate >= 20) {
+        savingsAmountEl.className = 'text-2xl sm:text-3xl font-extrabold mt-1.5 text-emerald-600 dark:text-emerald-400';
+        savingsIconWrap.className = 'w-11 h-11 rounded-xl bg-emerald-50 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400 flex items-center justify-center';
+        healthBadgeEl.className = 'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300';
+        healthBadgeEl.textContent = 'Salud financiera óptima';
+      } else {
+        savingsAmountEl.className = 'text-2xl sm:text-3xl font-extrabold mt-1.5 text-amber-600 dark:text-amber-400';
+        savingsIconWrap.className = 'w-11 h-11 rounded-xl bg-amber-50 dark:bg-amber-950/70 text-amber-600 dark:text-amber-400 flex items-center justify-center';
+        healthBadgeEl.className = 'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300';
+        healthBadgeEl.textContent = 'Margen ajustado (<20%)';
+      }
+
+      // 2. Actualizar KPI 2: Tasa de Ahorro
+      const rateClamped = Math.max(0, Math.min(100, stats.savingsRate));
+      document.getElementById('kpiSavingsRate').textContent = `${stats.savingsRate.toFixed(1)}%`;
+      const rateBar = document.getElementById('savingsRateBar');
+      rateBar.style.width = `${rateClamped}%`;
+      rateBar.className = `h-full rounded-full transition-all duration-300 ${stats.savingsRate >= 20 ? 'bg-emerald-500' : stats.savingsRate > 0 ? 'bg-amber-500' : 'bg-rose-500'}`;
+
+      const diffRate = stats.savingsRate - 20;
+      const rateFeedback = document.getElementById('kpiRateFeedback');
+      if (diffRate >= 0) {
+        rateFeedback.textContent = `Superas la meta del 20% por +${diffRate.toFixed(1)}% (${formatCOP(stats.savings - stats.income * 0.2)} extra)`;
+      } else {
+        rateFeedback.textContent = `Te falta ${Math.abs(diffRate).toFixed(1)}% (${formatCOP(stats.income * 0.2 - stats.savings)}) para la meta del 20%`;
+      }
+
+      // 3. Actualizar KPI 3: Gastos Totales
+      document.getElementById('kpiTotalExpenses').textContent = formatCOP(stats.totalExpenses);
+      const expRatioClamped = Math.max(0, Math.min(100, stats.expensesRatio));
+      const expBar = document.getElementById('expensesRatioBar');
+      expBar.style.width = `${expRatioClamped}%`;
+      expBar.className = `h-full rounded-full transition-all duration-300 ${stats.expensesRatio > 100 ? 'bg-rose-500' : 'bg-indigo-500'}`;
+      document.getElementById('kpiExpensesPercent').textContent = `Consumes el ${stats.expensesRatio.toFixed(1)}% de tus ingresos netos`;
+
+      // 4. Actualizar totales por categoría en sus encabezados
+      stats.categoryTotals.forEach(cat => {
+        const badgeEl = document.getElementById(`cat-total-${cat.id}`);
+        const pctEl = document.getElementById(`cat-pct-${cat.id}`);
+        if (badgeEl) badgeEl.textContent = formatCOP(cat.total);
+        if (pctEl) {
+          const pct = stats.income > 0 ? ((cat.total / stats.income) * 100).toFixed(1) : '0.0';
+          pctEl.textContent = `${pct}% del ingreso`;
+        }
+      });
+
+      // 5. Actualizar Regla 50 / 30 / 20
+      updateRule503020(stats);
+
+      // 6. Actualizar Gráfico de Dona
+      updateChart(stats);
+    }
+
+    function updateRule503020(stats) {
+      const inc = stats.income || 1;
+      const pct50 = (stats.essentialExpenses / inc) * 100;
+      const pct30 = (stats.lifestyleExpenses / inc) * 100;
+      const pct20 = Math.max(0, (stats.savings / inc) * 100);
+
+      // 50% Esenciales
+      document.getElementById('rule50Label').textContent = `${pct50.toFixed(1)}% / 50%`;
+      const bar50 = document.getElementById('rule50Bar');
+      bar50.style.width = `${Math.min(100, pct50)}%`;
+      bar50.className = `h-full rounded-full transition-all duration-300 ${pct50 > 55 ? 'bg-rose-500' : 'bg-blue-600'}`;
+      document.getElementById('rule50Current').textContent = `Actual: ${formatCOP(stats.essentialExpenses)}`;
+      document.getElementById('rule50Ideal').textContent = `Ideal máx: ${formatCOP(stats.income * 0.5)}`;
+
+      // 30% Estilo de vida
+      document.getElementById('rule30Label').textContent = `${pct30.toFixed(1)}% / 30%`;
+      const bar30 = document.getElementById('rule30Bar');
+      bar30.style.width = `${Math.min(100, pct30)}%`;
+      bar30.className = `h-full rounded-full transition-all duration-300 ${pct30 > 35 ? 'bg-rose-500' : 'bg-amber-500'}`;
+      document.getElementById('rule30Current').textContent = `Actual: ${formatCOP(stats.lifestyleExpenses)}`;
+      document.getElementById('rule30Ideal').textContent = `Ideal máx: ${formatCOP(stats.income * 0.3)}`;
+
+      // 20% Ahorro
+      document.getElementById('rule20Label').textContent = `${pct20.toFixed(1)}% / 20%`;
+      const bar20 = document.getElementById('rule20Bar');
+      bar20.style.width = `${Math.min(100, pct20)}%`;
+      bar20.className = `h-full rounded-full transition-all duration-300 ${pct20 >= 20 ? 'bg-emerald-500' : 'bg-amber-500'}`;
+      document.getElementById('rule20Current').textContent = `Actual: ${formatCOP(Math.max(0, stats.savings))}`;
+      document.getElementById('rule20Ideal').textContent = `Ideal mín: ${formatCOP(stats.income * 0.2)}`;
+    }
+
+    // =========================================================================
+    // 4. RENDERIZADO DE CATEGORÍAS Y CONTROLES INTERACTIVOS
+    // =========================================================================
+    function renderCategories() {
+      const container = document.getElementById('categoriesContainer');
+      container.innerHTML = '';
+
+      appState.categories.forEach(cat => {
+        const card = document.createElement('div');
+        card.className = 'bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm overflow-hidden transition-all';
+
+        const ruleBadgeText = cat.ruleType === 'essential' ? 'Esencial (50%)' : 'Estilo de vida (30%)';
+        const ruleBadgeClass = cat.ruleType === 'essential'
+          ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+          : 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300';
+
+        // Header de la categoría
+        const headerHtml = `
+          <div class="p-4 sm:p-5 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition" onclick="toggleCategory('${cat.id}')">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0 shadow-sm" style="background-color: ${cat.color}">
+                <i class="ph-bold ${cat.icon} text-lg"></i>
+              </div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <h3 class="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">${cat.name}</h3>
+                  <span class="text-[11px] font-medium px-2 py-0.5 rounded-full ${ruleBadgeClass}">${ruleBadgeText}</span>
+                </div>
+                <p id="cat-pct-${cat.id}" class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">0% del ingreso</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-3 shrink-0">
+              <span id="cat-total-${cat.id}" class="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">$0</span>
+              <i class="ph-bold ph-caret-down text-slate-400 transition-transform duration-200 ${cat.open ? 'rotate-180' : ''}"></i>
+            </div>
+          </div>
+        `;
+
+        // Lista de rubros
+        let itemsHtml = `<div class="${cat.open ? 'block' : 'hidden'} px-4 sm:px-5 pb-5 pt-2 border-t border-slate-100 dark:border-slate-800/80 space-y-5">`;
+
+        cat.items.forEach(item => {
+          const dynamicMax = Math.max(item.max || 1500000, item.amount * 1.3);
+          itemsHtml += `
+            <div class="group space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <label for="num-${item.id}" class="text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 flex-1">
+                  ${item.name}
+                </label>
+                <div class="flex items-center gap-1.5">
+                  <div class="relative w-32 sm:w-36">
+                    <span class="absolute inset-y-0 left-0 pl-2.5 flex items-center text-xs font-semibold text-slate-400">$</span>
+                    <input
+                      type="text"
+                      id="num-${item.id}"
+                      inputmode="numeric"
+                      value="${formatNumberOnly(item.amount)}"
+                      oninput="handleItemNumberInput('${cat.id}', '${item.id}', this.value)"
+                      onblur="formatItemInputOnBlur('${cat.id}', '${item.id}', this)"
+                      class="w-full pl-6 pr-2.5 py-1.5 text-right text-xs sm:text-sm font-bold rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onclick="deleteItem('${cat.id}', '${item.id}')"
+                    title="Eliminar rubro"
+                    class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition"
+                  >
+                    <i class="ph ph-trash text-base"></i>
+                  </button>
+                </div>
+              </div>
+              <div class="flex items-center gap-3">
+                <input
+                  type="range"
+                  id="slider-${item.id}"
+                  min="0"
+                  max="${dynamicMax}"
+                  step="10000"
+                  value="${item.amount}"
+                  oninput="handleItemSliderInput('${cat.id}', '${item.id}', this.value)"
+                  class="w-full"
+                />
+              </div>
+            </div>
+          `;
+        });
+
+        // Botón para agregar nuevo rubro a esta categoría
+        itemsHtml += `
+          <div class="pt-2">
+            <button
+              type="button"
+              onclick="openAddItemModal('${cat.id}')"
+              class="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 py-1.5 px-3 rounded-lg bg-blue-50/70 hover:bg-blue-100/80 dark:bg-blue-950/40 dark:hover:bg-blue-900/50 transition"
+            >
+              <i class="ph-bold ph-plus"></i> Agregar rubro en ${cat.name}
+            </button>
+          </div>
+        </div>`;
+
+        card.innerHTML = headerHtml + itemsHtml;
+        container.appendChild(card);
+      });
+    }
+
+    function toggleCategory(catId) {
+      const cat = appState.categories.find(c => c.id === catId);
+      if (cat) {
+        cat.open = !cat.open;
+        renderCategories();
+        updateDashboard();
+      }
+    }
+
+    function handleItemSliderInput(catId, itemId, val) {
+      const numVal = parseInt(val, 10) || 0;
+      const cat = appState.categories.find(c => c.id === catId);
+      if (!cat) return;
+      const item = cat.items.find(i => i.id === itemId);
+      if (!item) return;
+
+      item.amount = numVal;
+      const numInput = document.getElementById(`num-${itemId}`);
+      if (numInput) {
+        numInput.value = formatNumberOnly(numVal);
+      }
+      updateDashboard();
+    }
+
+    function handleItemNumberInput(catId, itemId, rawStr) {
+      const numVal = parseNumberInput(rawStr);
+      const cat = appState.categories.find(c => c.id === catId);
+      if (!cat) return;
+      const item = cat.items.find(i => i.id === itemId);
+      if (!item) return;
+
+      item.amount = numVal;
+      const slider = document.getElementById(`slider-${itemId}`);
+      if (slider) {
+        if (numVal > Number(slider.max)) {
+          slider.max = Math.ceil(numVal * 1.25);
+        }
+        slider.value = numVal;
+      }
+      updateDashboard();
+    }
+
+    function formatItemInputOnBlur(catId, itemId, inputEl) {
+      const cat = appState.categories.find(c => c.id === catId);
+      if (!cat) return;
+      const item = cat.items.find(i => i.id === itemId);
+      if (item) {
+        inputEl.value = formatNumberOnly(item.amount);
+      }
+    }
+
+    function deleteItem(catId, itemId) {
+      const cat = appState.categories.find(c => c.id === catId);
+      if (!cat) return;
+      cat.items = cat.items.filter(i => i.id !== itemId);
+      renderCategories();
+      updateDashboard();
+      showToast('Rubro eliminado del presupuesto');
+    }
+
+    // =========================================================================
+    // 5. CONTROL DE INGRESO MENSUAL
+    // =========================================================================
+    const incomeInput = document.getElementById('incomeInput');
+
+    incomeInput.addEventListener('input', (e) => {
+      const val = parseNumberInput(e.target.value);
+      appState.income = val;
+      document.getElementById('donutCenterTotal').textContent = formatCOP(val);
+      updateDashboard();
+    });
+
+    incomeInput.addEventListener('blur', (e) => {
+      e.target.value = formatNumberOnly(appState.income);
+    });
+
+    function adjustIncome(delta) {
+      appState.income = Math.max(0, appState.income + delta);
+      incomeInput.value = formatNumberOnly(appState.income);
+      document.getElementById('donutCenterTotal').textContent = formatCOP(appState.income);
+      updateDashboard();
+    }
+
+    function setBaseIncome() {
+      appState.income = 4900000;
+      incomeInput.value = formatNumberOnly(appState.income);
+      document.getElementById('donutCenterTotal').textContent = formatCOP(appState.income);
+      updateDashboard();
+      showToast('Ingreso ajustado a $4.900.000 COP');
+    }
+
+    // =========================================================================
+    // 6. GRÁFICO DE DONA INTERACTIVO (CHART.JS)
+    // =========================================================================
+    function initChart() {
+      const ctx = document.getElementById('budgetDonutChart').getContext('2d');
+      donutChart = new Chart(ctx, {
+        type: 'doughnut',
+        data: {
+          labels: [],
+          datasets: [{
+            data: [],
+            backgroundColor: [],
+            borderWidth: 2,
+            borderColor: document.documentElement.classList.contains('dark') ? '#0f172a' : '#ffffff',
+            hoverOffset: 6
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          cutout: '70%',
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: function(context) {
+                  const val = context.raw || 0;
+                  const total = context.dataset.data.reduce((a, b) => a + b, 0);
+                  const pct = total > 0 ? ((val / total) * 100).toFixed(1) : 0;
+                  return ` ${context.label}: ${formatCOP(val)} (${pct}%)`;
+                }
+              }
+            }
+          }
+        }
+      });
+    }
+
+    function updateChart(stats) {
+      if (!donutChart) return;
+
+      const labels = [];
+      const data = [];
+      const colors = [];
+
+      stats.categoryTotals.forEach(cat => {
+        labels.push(cat.name);
+        data.push(cat.total);
+        colors.push(cat.color);
+      });
+
+      const positiveSavings = Math.max(0, stats.savings);
+      labels.push('Ahorro / Excedente');
+      data.push(positiveSavings);
+      colors.push('#10b981'); // Esmeralda
+
+      donutChart.data.labels = labels;
+      donutChart.data.datasets[0].data = data;
+      donutChart.data.datasets[0].backgroundColor = colors;
+      donutChart.data.datasets[0].borderColor = document.documentElement.classList.contains('dark') ? '#0f172a' : '#ffffff';
+      donutChart.update('none');
+
+      // Actualizar leyenda personalizada
+      const legendContainer = document.getElementById('customChartLegend');
+      const totalBase = stats.income > 0 ? stats.income : stats.totalExpenses;
+      legendContainer.innerHTML = labels.map((lbl, idx) => {
+        const val = data[idx];
+        const pct = totalBase > 0 ? ((val / totalBase) * 100).toFixed(1) : '0.0';
+        return `
+          <div class="flex items-center justify-between gap-2 p-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/50">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${colors[idx]}"></span>
+              <span class="truncate text-slate-600 dark:text-slate-300 font-medium">${lbl}</span>
+            </div>
+            <span class="font-bold text-slate-800 dark:text-slate-100 shrink-0">${pct}%</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // =========================================================================
+    // 7. GESTIÓN DE ESCENARIOS (HASTA 3 PERFILES)
+    // =========================================================================
+    function renderScenarios() {
+      const grid = document.getElementById('scenariosGrid');
+      grid.innerHTML = '';
+
+      for (let i = 0; i < 3; i++) {
+        const scen = savedScenarios[i];
+        const slot = document.createElement('div');
+
+        if (!scen) {
+          slot.className = 'border border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-3 flex flex-col items-center justify-center text-center min-h-[92px] hover:border-blue-500 dark:hover:border-blue-500 transition cursor-pointer group';
+          slot.onclick = () => openSaveScenarioModal(i);
+          slot.innerHTML = `
+            <i class="ph ph-plus-circle text-xl text-slate-400 group-hover:text-blue-600 mb-1"></i>
+            <span class="text-xs font-semibold text-slate-600 dark:text-slate-300 group-hover:text-blue-600">Guardar Escenario ${i + 1}</span>
+            <span class="text-[11px] text-slate-400">Espacio disponible</span>
+          `;
+        } else {
+          const totalExp = scen.state.categories.reduce((acc, c) => acc + c.items.reduce((s, it) => s + it.amount, 0), 0);
+          const sav = scen.state.income - totalExp;
+          slot.className = 'bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl p-3 flex flex-col justify-between min-h-[92px]';
+          slot.innerHTML = `
+            <div class="flex items-start justify-between gap-1">
+              <span class="text-xs font-bold text-slate-800 dark:text-slate-100 truncate" title="${scen.name}">${scen.name}</span>
+              <button onclick="deleteScenario(${i})" title="Borrar escenario" class="text-slate-400 hover:text-rose-500 p-0.5">
+                <i class="ph ph-x text-xs"></i>
+              </button>
+            </div>
+            <div class="my-1">
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">Ahorro: <strong class="${sav >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'}">${formatCOP(sav)}</strong></p>
+            </div>
+            <div class="flex items-center gap-1.5 pt-1">
+              <button onclick="loadScenario(${i})" class="flex-1 py-1 px-2 text-[11px] font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition">Cargar</button>
+              <button onclick="openSaveScenarioModal(${i})" title="Sobrescribir con valores actuales" class="py-1 px-2 text-[11px] font-semibold rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 transition">
+                <i class="ph ph-floppy-disk"></i>
+              </button>
+            </div>
+          `;
+        }
+        grid.appendChild(slot);
+      }
+    }
+
+    function openSaveScenarioModal(slotIndex) {
+      document.getElementById('scenarioSlotIndex').value = slotIndex;
+      const existing = savedScenarios[slotIndex];
+      const defaultNames = ['Mes normal', 'Mes con compras', 'Ahorro máximo'];
+      document.getElementById('scenarioNameInput').value = existing ? existing.name : defaultNames[slotIndex];
+      const modal = document.getElementById('saveScenarioModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      document.getElementById('scenarioNameInput').focus();
+    }
+
+    function closeSaveScenarioModal() {
+      const modal = document.getElementById('saveScenarioModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    document.getElementById('saveScenarioForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const idx = parseInt(document.getElementById('scenarioSlotIndex').value, 10);
+      const name = document.getElementById('scenarioNameInput').value.trim() || `Escenario ${idx + 1}`;
+      savedScenarios[idx] = {
+        name,
+        savedAt: new Date().toISOString(),
+        state: JSON.parse(JSON.stringify(appState))
+      };
+      saveScenariosToStorage();
+      renderScenarios();
+      closeSaveScenarioModal();
+      showToast(`Escenario "${name}" guardado`, 'success');
+    });
+
+    function loadScenario(idx) {
+      const scen = savedScenarios[idx];
+      if (!scen) return;
+      appState = JSON.parse(JSON.stringify(scen.state));
+      incomeInput.value = formatNumberOnly(appState.income);
+      document.getElementById('donutCenterTotal').textContent = formatCOP(appState.income);
+      renderCategories();
+      updateDashboard();
+      showToast(`Escenario "${scen.name}" cargado`, 'success');
+    }
+
+    function deleteScenario(idx) {
+      savedScenarios[idx] = null;
+      saveScenariosToStorage();
+      renderScenarios();
+      showToast('Escenario eliminado');
+    }
+
+    // =========================================================================
+    // 8. MODAL PARA AGREGAR NUEVO RUBRO
+    // =========================================================================
+    function openAddItemModal(catId) {
+      document.getElementById('modalCategoryId').value = catId;
+      document.getElementById('newItemName').value = '';
+      document.getElementById('newItemAmount').value = '100000';
+      const modal = document.getElementById('addItemModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      document.getElementById('newItemName').focus();
+    }
+
+    function closeAddItemModal() {
+      const modal = document.getElementById('addItemModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    document.getElementById('addItemForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const catId = document.getElementById('modalCategoryId').value;
+      const name = document.getElementById('newItemName').value.trim();
+      const amount = Math.max(0, parseInt(document.getElementById('newItemAmount').value, 10) || 0);
+
+      if (!name) return;
+      const cat = appState.categories.find(c => c.id === catId);
+      if (cat) {
+        cat.items.push({
+          id: 'custom_' + Date.now(),
+          name,
+          amount,
+          max: Math.max(1000000, amount * 2)
+        });
+        cat.open = true;
+        renderCategories();
+        updateDashboard();
+        closeAddItemModal();
+        showToast(`Rubro "${name}" agregado`, 'success');
+      }
+    });
+
+    // =========================================================================
+    // 9. EXPORTACIÓN (CSV / PORTAPAPELES), RESTAURAR Y MODO OSCURO
+    // =========================================================================
+    document.getElementById('btnResetDefault').addEventListener('click', () => {
+      appState = JSON.parse(JSON.stringify(DEFAULT_STATE));
+      incomeInput.value = formatNumberOnly(appState.income);
+      document.getElementById('donutCenterTotal').textContent = formatCOP(appState.income);
+      renderCategories();
+      updateDashboard();
+      showToast('Valores base restaurados ($4.900.000 ingreso)', 'success');
+    });
+
+    document.getElementById('btnCopySummary').addEventListener('click', () => {
+      const stats = calculateTotals();
+      let lines = [
+        `📊 RESUMEN PRESUPUESTO MENSUAL (COP)`,
+        `----------------------------------------`,
+        `💰 Ingreso Neto: ${formatCOP(stats.income)}`,
+        `💸 Gastos Totales: ${formatCOP(stats.totalExpenses)} (${stats.expensesRatio.toFixed(1)}%)`,
+        `🏦 Excedente / Ahorro: ${formatCOP(stats.savings)} (${stats.savingsRate.toFixed(1)}%)`,
+        ``
+      ];
+
+      appState.categories.forEach(cat => {
+        const catSum = cat.items.reduce((a, b) => a + b.amount, 0);
+        lines.push(`▸ ${cat.name}: ${formatCOP(catSum)}`);
+        cat.items.forEach(it => {
+          lines.push(`   • ${it.name}: ${formatCOP(it.amount)}`);
+        });
+      });
+
+      const textToCopy = lines.join('\n');
+      const tempArea = document.createElement('textarea');
+      tempArea.value = textToCopy;
+      document.body.appendChild(tempArea);
+      tempArea.select();
+      document.execCommand('copy');
+      document.body.removeChild(tempArea);
+      showToast('Resumen copiado al portapapeles', 'success');
+    });
+
+    document.getElementById('btnExportCSV').addEventListener('click', () => {
+      const stats = calculateTotals();
+      const rows = [
+        ['Categoria', 'Rubro', 'Monto Mensual (COP)', 'Porcentaje del Ingreso']
+      ];
+
+      appState.categories.forEach(cat => {
+        cat.items.forEach(it => {
+          const pct = stats.income > 0 ? ((it.amount / stats.income) * 100).toFixed(2) + '%' : '0%';
+          rows.push([`"${cat.name}"`, `"${it.name}"`, it.amount, pct]);
+        });
+      });
+
+      rows.push(['"RESUMEN"', '"Ingreso Neto Mensual"', stats.income, '100%']);
+      rows.push(['"RESUMEN"', '"Gastos Totales"', stats.totalExpenses, stats.expensesRatio.toFixed(2) + '%']);
+      rows.push(['"RESUMEN"', '"Ahorro / Excedente Libre"', stats.savings, stats.savingsRate.toFixed(2) + '%']);
+
+      const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + rows.map(e => e.join(',')).join('\n');
+      const encodedUri = encodeURI(csvContent);
+      const link = document.createElement('a');
+      link.setAttribute('href', encodedUri);
+      link.setAttribute('download', `presupuesto_mensual_${new Date().toISOString().slice(0,10)}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      showToast('Archivo CSV descargado', 'success');
+    });
+
+    // Control de Tema Claro / Oscuro
+    function applyTheme(theme) {
+      const html = document.documentElement;
+      const icon = document.getElementById('themeIcon');
+      if (theme === 'dark') {
+        html.classList.add('dark');
+        icon.className = 'ph ph-sun text-lg text-amber-400';
+      } else {
+        html.classList.remove('dark');
+        icon.className = 'ph ph-moon text-lg';
+      }
+      localStorage.setItem(THEME_KEY, theme);
+      if (donutChart) {
+        updateDashboard();
+      }
+    }
+
+    document.getElementById('btnToggleTheme').addEventListener('click', () => {
+      const isDark = document.documentElement.classList.contains('dark');
+      applyTheme(isDark ? 'light' : 'dark');
+    });
+
+    // =========================================================================
+    // 10. INICIALIZACIÓN AL CARGAR LA PÁGINA
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      const savedTheme = localStorage.getItem(THEME_KEY) ||
+        (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      applyTheme(savedTheme);
+
+      incomeInput.value = formatNumberOnly(appState.income);
+      document.getElementById('donutCenterTotal').textContent = formatCOP(appState.income);
+
+      initChart();
+      renderCategories();
+      renderScenarios();
+      updateDashboard();
+    });
+  </script>
+</body>
+</html>

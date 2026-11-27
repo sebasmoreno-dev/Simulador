@@ -1,0 +1,8 @@
+:root { color-scheme: light; --page: #f8fafc; --surface: #fff; --text: #1e293b; --muted: #64748b; --border: #e2e8f0; --soft: #f1f5f9; --blue: #2563eb; }
+:root[data-theme='dark'] { color-scheme: dark; --page: #020617; --surface: #0f172a; --text: #f1f5f9; --muted: #94a3b8; --border: #1e293b; --soft: #1e293b; }
+* { box-sizing: border-box; }
+html { min-height: 100%; background: var(--page); }
+body { margin: 0; color: var(--text); font-family: Arial, Helvetica, sans-serif; }
+button, input { font: inherit; }
+button { cursor: pointer; }
+::selection { background: #bfdbfe; }
