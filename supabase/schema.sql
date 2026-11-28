@@ -36,10 +36,20 @@ create table if not exists public.scenarios (
   updated_at timestamptz not null default now()
 );
 
+-- Registros separados del presupuesto: ingresos, cuentas por cobrar y corte por mes.
+create table if not exists public.financial_records (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  incomes jsonb not null default '[]'::jsonb check (jsonb_typeof(incomes) = 'array'),
+  loans jsonb not null default '[]'::jsonb check (jsonb_typeof(loans) = 'array'),
+  periods jsonb not null default '{}'::jsonb check (jsonb_typeof(periods) = 'object'),
+  updated_at timestamptz not null default now()
+);
+
 alter table public.budgets enable row level security;
 alter table public.bank_accounts enable row level security;
 alter table public.expenses enable row level security;
 alter table public.scenarios enable row level security;
+alter table public.financial_records enable row level security;
 
 drop policy if exists "Users manage own budget" on public.budgets;
 create policy "Users manage own budget" on public.budgets for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
@@ -49,10 +59,12 @@ drop policy if exists "Users manage own expenses" on public.expenses;
 create policy "Users manage own expenses" on public.expenses for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 drop policy if exists "Users manage own scenarios" on public.scenarios;
 create policy "Users manage own scenarios" on public.scenarios for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+drop policy if exists "Users manage own financial records" on public.financial_records;
+create policy "Users manage own financial records" on public.financial_records for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 
 grant usage on schema public to authenticated;
-revoke all on public.budgets, public.bank_accounts, public.expenses, public.scenarios from anon, authenticated;
-grant select, insert, update, delete on public.budgets, public.bank_accounts, public.expenses, public.scenarios to authenticated;
+revoke all on public.budgets, public.bank_accounts, public.expenses, public.scenarios, public.financial_records from anon, authenticated;
+grant select, insert, update, delete on public.budgets, public.bank_accounts, public.expenses, public.scenarios, public.financial_records to authenticated;
 
 -- Transactional replacements: if an insert fails, the previous list is preserved.
 create or replace function public.replace_bank_accounts(items jsonb)

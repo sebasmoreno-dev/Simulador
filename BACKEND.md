@@ -47,3 +47,7 @@ En **Supabase → Authentication → URL Configuration**, configura el `Site URL
 - Carga inicial y migración del guardado local anterior.
 
 Guarda únicamente nombres de cuenta y saldos escritos manualmente. No agregues contraseñas bancarias, números completos de cuenta o tarjeta. No hay claves privilegiadas de Supabase en el frontend.
+
+## Modulos de flujo de caja
+
+La tabla `financial_records` guarda ingresos ordinarios y extraordinarios, prestamos por cobrar con devoluciones fechadas y saldos iniciales/cierres mensuales. Si el proyecto Supabase ya estaba configurado, vuelve a ejecutar `supabase/schema.sql` para crear la nueva tabla con RLS. El presupuesto base permanece separado de los ingresos; los prestamos entregados no se registran como gastos y sus devoluciones se suman al flujo de caja del mes correspondiente.

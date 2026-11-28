@@ -4,3 +4,7 @@ export type BudgetState = { income: number; categories: Category[] };
 export type Scenario = { name: string; savedAt: string; state: BudgetState } | null;
 export type ExpenseEntry = { id: string; date: string; amount: number; concept: string; categoryId: string; itemId: string };
 export type BankAccount = { id: string; name: string; balance: number };
+export type IncomeEntry = { id: string; date: string; amount: number; concept: string; kind: 'ordinary' | 'extraordinary'; destination: string };
+export type LoanReceivable = { id: string; person: string; concept: string; amount: number; repayments: { date: string; amount: number }[]; date: string; dueDate: string };
+export type MonthlyRecord = { openingBalance: number; closed: boolean };
+export type MonthlyRecords = Record<string, MonthlyRecord>;
