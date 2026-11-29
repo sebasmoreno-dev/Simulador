@@ -26,16 +26,18 @@ Las rutas de API están en Next.js y se ejecutan en el servidor Node. Todas requ
 | `GET /api/workspace` | Carga presupuesto, cuentas, gastos y escenarios del usuario en una sola llamada. |
 | `PUT /api/budget` | Guarda o reemplaza el presupuesto completo (ingreso y categorías). |
 | `PUT /api/accounts` | Reemplaza de forma transaccional la lista de cuentas; se usa al agregar, editar o eliminar una. Cuerpo: `{ "accounts": [...] }`. |
-| `PUT /api/expenses` | Reemplaza de forma transaccional la lista de movimientos; se usa al registrar o eliminar un gasto. Cuerpo: `{ "expenses": [...] }`. |
+| `PUT /api/expenses` | Reemplaza la lista de gastos sin mover saldos; solo se usa para migrar gastos guardados en el navegador. Cuerpo: `{ "expenses": [...] }`. |
+| `POST /api/expenses` | Registra un gasto y descuenta el monto de la cuenta de pago, que debe ser de tipo `liquidez` y tener saldo suficiente. Cuerpo: `{ "id", "date", "amount", "concept", "categoryId", "itemId", "accountId" }`. |
+| `DELETE /api/expenses` | Elimina un gasto y devuelve el monto a su cuenta de pago, si todavía existe. Cuerpo: `{ "expenseId" }`. |
 | `PUT /api/scenarios` | Guarda los tres espacios de escenarios, incluidos los espacios vacíos. Cuerpo: `{ "scenarios": [...] }`. |
 | `PUT /api/financial-records` | Guarda ingresos y cierres mensuales. Cuerpo: `{ "incomes": [...], "periods": {...} }`. |
-| `POST /api/debt-payments` | Abona a una deuda (`pasivo`) y descuenta el monto de la cuenta de origen si se indica. Cuerpo: `{ "accountId", "amount", "date", "sourceAccountId" \| null }`. |
+| `POST /api/debt-payments` | Abona a una deuda (`pasivo`) y descuenta el monto de la cuenta de origen si se indica. Si `expenseId` no es null, registra también el gasto del abono (sin cuenta, porque el dinero ya salió con el abono). Cuerpo: `{ "accountId", "amount", "date", "sourceAccountId" \| null, "expenseId" \| null }`. |
 | `POST /api/receivables` | Registra un préstamo por cobrar y descuenta el monto de la cuenta de origen si se indica. |
 | `PATCH /api/receivables` | Registra una devolución y suma el monto a la cuenta de destino elegida. Cuerpo: `{ "loanId", "amount", "date", "destinationAccountId" \| null }`. |
 | `PUT /api/receivables/source` | Cambia la cuenta de origen de un préstamo: el saldo pendiente vuelve a la cuenta anterior y sale de la nueva. Cuerpo: `{ "loanId", "sourceAccountId" \| null }`. |
 | `DELETE /api/receivables` | Elimina un préstamo y devuelve el saldo pendiente a la cuenta de origen. Cuerpo: `{ "loanId" }`. |
 
-Los movimientos de dinero entre cuentas (abonos, préstamos, devoluciones y cambios de cuenta de origen) se hacen en una sola función de Postgres, así que el saldo nunca queda a medias. Las cuentas de tipo `pasivo` no pueden prestar, recibir devoluciones ni pagar abonos.
+Los movimientos de dinero entre cuentas (gastos, abonos, préstamos, devoluciones y cambios de cuenta de origen) se hacen en una sola función de Postgres, así que el saldo nunca queda a medias. Las cuentas de tipo `pasivo` no pueden prestar, recibir devoluciones ni pagar abonos.
 
 Los endpoints de colección usan reemplazo completo porque el estado actual de la interfaz administra las listas en conjunto. Las funciones cliente que llaman a estas rutas están en [`src/lib/api.ts`](src/lib/api.ts). La autenticación del navegador está en [`src/lib/supabase/browser.ts`](src/lib/supabase/browser.ts); la validación de sesión y la conexión protegida de servidor están en [`src/lib/supabase/server.ts`](src/lib/supabase/server.ts).
 

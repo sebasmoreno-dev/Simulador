@@ -6,7 +6,7 @@ import { ArcElement, Chart as ChartJS, Legend, Tooltip } from 'chart.js';
 import type { BankAccount, BudgetState, ExpenseEntry, Scenario, IncomeEntry, LoanReceivable, MonthlyRecords } from '@/types/budget';
 import { DEFAULT_STATE } from '@/lib/default-state';
 import { calculate, formatCOP, formatNumber, parseAmount, SCENARIOS_KEY, STORAGE_KEY, THEME_KEY } from '@/lib/budget';
-import { createReceivable, deleteReceivable, loadWorkspace, registerDebtPayment, repayReceivable, saveAccounts, saveBudget, saveExpenses, saveScenarios, saveFinancialRecords, updateReceivableSource } from '@/lib/api';
+import { createExpense, createReceivable, deleteExpense, deleteReceivable, loadWorkspace, registerDebtPayment, repayReceivable, saveAccounts, saveBudget, saveExpenses, saveScenarios, saveFinancialRecords, updateReceivableSource } from '@/lib/api';
 import { getSupabaseBrowserClient } from '@/lib/supabase/browser';
 import type { Session } from '@supabase/supabase-js';
 import ExpenseRegister from './ExpenseRegister';
@@ -77,6 +77,8 @@ export default function BudgetApp() {
       setState(remote.budget || (migrateLocal ? localBudget : null) || clone(DEFAULT_STATE));
       setAccounts(migrateLocal ? localAccounts : remote.accounts);
       setEntries(migrateLocal ? localEntries : remote.expenses);
+      // Los gastos locales antiguos se suben una sola vez y sin cuenta; los nuevos se guardan uno a uno.
+      if (migrateLocal && localEntries.length) saveExpenses(session.access_token, localEntries).catch(error => setToast(error.message));
       setScenarios(migrateLocal ? localScenarios : remote.scenarios);
       setIncomes(remote.incomes || []); setLoans(remote.loans || []); setPeriods(remote.periods || {});
       loadedUserId.current = session.user.id;
@@ -87,7 +89,6 @@ export default function BudgetApp() {
 
   useEffect(() => { if (!ready || !session) return; const timer = window.setTimeout(() => { saveBudget(session.access_token, state).catch(error => setToast(error.message)); }, 450); return () => window.clearTimeout(timer); }, [state, ready, session]);
   useEffect(() => { if (!ready || !session) return; const timer = window.setTimeout(() => { saveAccounts(session.access_token, accounts).catch(error => setToast(error.message)); }, 450); return () => window.clearTimeout(timer); }, [accounts, ready, session]);
-  useEffect(() => { if (!ready || !session) return; const timer = window.setTimeout(() => { saveExpenses(session.access_token, entries).catch(error => setToast(error.message)); }, 450); return () => window.clearTimeout(timer); }, [entries, ready, session]);
   useEffect(() => { if (!ready || !session) return; const timer = window.setTimeout(() => { saveScenarios(session.access_token, scenarios).catch(error => setToast(error.message)); }, 450); return () => window.clearTimeout(timer); }, [scenarios, ready, session]);
   useEffect(() => { if (!ready || !session) return; const timer = window.setTimeout(() => { saveFinancialRecords(session.access_token, { incomes, periods }).catch(error => setToast(error.message)); }, 450); return () => window.clearTimeout(timer); }, [incomes, periods, ready, session]);
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem(THEME_KEY, theme); }, [theme]);
@@ -95,7 +96,25 @@ export default function BudgetApp() {
 
   const updateItem = (catId: string, itemId: string, amount: number) => setState(prev => ({ ...prev, categories: prev.categories.map(cat => cat.id !== catId ? cat : { ...cat, items: cat.items.map(item => item.id !== itemId ? item : { ...item, amount }) }) }));
   const changeIncome = (value: number) => setState(prev => ({ ...prev, income: Math.max(0, value) }));
-  const addExpense = (entry: Omit<ExpenseEntry, 'id'>) => { setEntries(prev => [...prev, { ...entry, id: `expense_${Date.now()}_${Math.random().toString(36).slice(2, 7)}` }]); setToast('Gasto registrado'); };
+  const newExpenseId = () => `expense_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const addExpense = async (entry: Omit<ExpenseEntry, 'id' | 'accountId'> & { accountId: string }) => {
+    if (!session) throw new Error('Inicia sesión para registrar un gasto.');
+    const expense = { ...entry, id: newExpenseId() };
+    const { balance } = await createExpense(session.access_token, expense);
+    setEntries(prev => [...prev, expense]);
+    applyBalances([{ id: entry.accountId, balance }]);
+    setToast('Gasto registrado');
+  };
+  const removeExpense = async (expenseId: string) => {
+    if (!session) { setToast('Inicia sesión para eliminar el gasto.'); return; }
+    const expense = entries.find(item => item.id === expenseId);
+    try {
+      const { balance } = await deleteExpense(session.access_token, expenseId);
+      setEntries(prev => prev.filter(item => item.id !== expenseId));
+      if (expense?.accountId && balance !== null) applyBalances([{ id: expense.accountId, balance }]);
+      setToast('Gasto eliminado');
+    } catch (error) { setToast(error instanceof Error ? error.message : 'No se pudo eliminar el gasto.'); }
+  };
   // Aplica los saldos que devuelve la base de datos después de mover dinero entre cuentas.
   const applyBalances = (changes: { id: string; balance: number }[]) => {
     if (!changes.length) return;
@@ -103,9 +122,11 @@ export default function BudgetApp() {
   };
   const payDebt = async (accountId: string, amount: number, date: string, recordExpense: boolean, sourceAccountId: string | null) => {
     if (!session) throw new Error('Inicia sesión para registrar un abono.');
-    const { balance, sourceBalance } = await registerDebtPayment(session.access_token, { accountId, amount, date, sourceAccountId });
+    const expenseId = recordExpense ? newExpenseId() : null;
+    const { balance, sourceBalance, expenseConcept } = await registerDebtPayment(session.access_token, { accountId, amount, date, sourceAccountId, expenseId });
     applyBalances([{ id: accountId, balance }, ...(sourceAccountId && sourceBalance !== null ? [{ id: sourceAccountId, balance: sourceBalance }] : [])]);
-    if (recordExpense) addExpense({ date, amount, concept: `Abono de deuda: ${accounts.find(account => account.id === accountId)?.name || 'Pasivo'}`, categoryId: 'deuda', itemId: 'abono_deuda' });
+    // El gasto del abono lo registra la base de datos sin cuenta: el dinero ya salió con el abono.
+    if (expenseId && expenseConcept) setEntries(prev => [...prev, { id: expenseId, date, amount, concept: expenseConcept, categoryId: 'deuda', itemId: 'abono_deuda', accountId: null }]);
     setToast('Abono registrado');
   };
   const addReceivable = async (loan: Omit<LoanReceivable, 'repayments'>) => {
@@ -162,7 +183,7 @@ export default function BudgetApp() {
     <header className={styles.topbar}><div className={styles.topbarInner}><div className={styles.brand}><div className={styles.brandIcon}>$</div><div><h1>Simulador de Presupuesto</h1><p>Hola, {displayName} · Datos sincronizados</p></div></div><div className={styles.actions}><button onClick={copySummary}>Copiar resumen</button><button onClick={exportCSV}>Descargar CSV</button><button className={styles.reset} onClick={() => { setState(clone(DEFAULT_STATE)); setToast('Valores base restaurados'); }}>Restaurar base</button><button onClick={() => getSupabaseBrowserClient()?.auth.signOut()}>Cerrar sesión</button><button className={styles.themeButton} aria-label="Cambiar tema" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? '☀' : '☾'}</button></div></div></header>
     <main className={styles.main}>
       <nav className={styles.tabs} aria-label="Secciones del presupuesto"><button className={view === 'budget' ? styles.activeTab : ''} onClick={() => setView('budget')}>Presupuesto</button><button className={view === 'expenses' ? styles.activeTab : ''} onClick={() => setView('expenses')}>Registro de gastos <span>{entries.length}</span></button><button className={view === 'incomes' ? styles.activeTab : ''} onClick={() => setView('incomes')}>Ingresos</button><button className={view === 'loans' ? styles.activeTab : ''} onClick={() => setView('loans')}>Por cobrar</button><button className={view === 'accounts' ? styles.activeTab : ''} onClick={() => setView('accounts')}>Cuentas y patrimonio</button></nav>
-      {view === 'expenses' ? <ExpenseRegister categories={state.categories} entries={entries} onAdd={addExpense} onDelete={id => { setEntries(prev => prev.filter(entry => entry.id !== id)); setToast('Gasto eliminado'); }} /> : view === 'accounts' ? <AccountBalances accounts={accounts} onChange={setAccounts} onPayDebt={payDebt} /> : view === 'incomes' ? <IncomeRegister incomes={incomes} loans={loans} accounts={accounts} expenses={entries} periods={periods} onIncomes={setIncomes} onPeriods={setPeriods} /> : view === 'loans' ? <LoansReceivable loans={loans} accounts={accounts} onCreate={addReceivable} onRepay={repayReceivableLoan} onChangeSource={changeReceivableSource} onDelete={removeReceivable} /> : <>
+      {view === 'expenses' ? <ExpenseRegister categories={state.categories} entries={entries} accounts={accounts} onAdd={addExpense} onDelete={removeExpense} /> : view === 'accounts' ? <AccountBalances accounts={accounts} onChange={setAccounts} onPayDebt={payDebt} /> : view === 'incomes' ? <IncomeRegister incomes={incomes} loans={loans} accounts={accounts} expenses={entries} periods={periods} onIncomes={setIncomes} onPeriods={setPeriods} /> : view === 'loans' ? <LoansReceivable loans={loans} accounts={accounts} onCreate={addReceivable} onRepay={repayReceivableLoan} onChangeSource={changeReceivableSource} onDelete={removeReceivable} /> : <>
       <section className={styles.topGrid}>
         <article className={`${styles.card} ${styles.incomeCard}`}><div><div className={styles.cardHeading}><label htmlFor="income">INGRESO NETO MENSUAL</label><span className={styles.saved}>● Guardado auto</span></div><div className={styles.incomeInput}><span>$</span><input id="income" inputMode="numeric" value={formatNumber(state.income)} onChange={e => changeIncome(parseAmount(e.target.value))} /><small>COP</small></div></div><div className={styles.quick}><span>Ajuste rápido:</span><div>{[-100000, 100000, 500000].map(value => <button key={value} onClick={() => changeIncome(state.income + value)}>{value < 0 ? '-' : '+'}{Math.abs(value / 1000)}k</button>)}<button className={styles.baseButton} onClick={() => changeIncome(4900000)}>$4.9M</button></div></div></article>
         <article className={`${styles.card} ${styles.scenariosCard}`}><div className={styles.sectionHeading}><div><h2>▣　Escenarios personalizados</h2><p>Guarda hasta 3 configuraciones de mes para compararlas cuando quieras.</p></div></div><div className={styles.scenarios}>{scenarios.map((scenario, index) => <div key={index} className={styles.scenario}>{scenario ? <><div className={styles.scenarioName}>{scenario.name}<button aria-label="Eliminar escenario" onClick={() => setScenarios(prev => prev.map((item, i) => i === index ? null : item))}>×</button></div><p>Ahorro: <strong className={scenario.state.income - calculate(scenario.state).totalExpenses >= 0 ? styles.positive : styles.negative}>{formatCOP(scenario.state.income - calculate(scenario.state).totalExpenses)}</strong></p><div className={styles.scenarioActions}><button onClick={() => { setState(clone(scenario.state)); setToast(`Escenario «${scenario.name}» cargado`); }}>Cargar</button><button onClick={() => saveSlotOpen(index)} title="Sobrescribir">Guardar</button></div></> : <button className={styles.emptySlot} onClick={() => saveSlotOpen(index)}><b>＋ Guardar escenario {index + 1}</b><small>Espacio disponible</small></button>}</div>)}</div></article>

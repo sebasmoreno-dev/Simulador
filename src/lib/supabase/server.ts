@@ -83,14 +83,28 @@ export function isFinancialRecords(value: unknown): value is { incomes: unknown[
 const isOptionalAccountId = (value: unknown): value is string | null => value === null || (typeof value === 'string' && value.length > 0);
 const isPositiveAmount = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
 
-export function isDebtPayment(value: unknown): value is { accountId: string; amount: number; date: string; sourceAccountId: string | null } {
+export function isDebtPayment(value: unknown): value is { accountId: string; amount: number; date: string; sourceAccountId: string | null; expenseId: string | null } {
   if (!value || typeof value !== 'object') return false;
-  const body = value as { accountId?: unknown; amount?: unknown; date?: unknown; sourceAccountId?: unknown };
+  const body = value as { accountId?: unknown; amount?: unknown; date?: unknown; sourceAccountId?: unknown; expenseId?: unknown };
   return typeof body.accountId === 'string' && body.accountId.length > 0
     && isPositiveAmount(body.amount)
     && isIsoDate(body.date)
     && isOptionalAccountId(body.sourceAccountId)
-    && body.sourceAccountId !== body.accountId;
+    && body.sourceAccountId !== body.accountId
+    && isOptionalAccountId(body.expenseId);
+}
+
+// Gasto nuevo: siempre sale de una cuenta (la base de datos exige que sea de liquidez).
+export function isExpenseInput(value: unknown): value is { id: string; date: string; amount: number; concept: string; categoryId: string; itemId: string; accountId: string } {
+  if (!value || typeof value !== 'object') return false;
+  const body = value as { id?: unknown; date?: unknown; amount?: unknown; concept?: unknown; categoryId?: unknown; itemId?: unknown; accountId?: unknown };
+  return typeof body.id === 'string' && body.id.length > 0
+    && isIsoDate(body.date)
+    && isPositiveAmount(body.amount)
+    && typeof body.concept === 'string' && body.concept.trim().length > 0 && body.concept.length <= 100
+    && typeof body.categoryId === 'string' && body.categoryId.length > 0
+    && typeof body.itemId === 'string' && body.itemId.length > 0
+    && typeof body.accountId === 'string' && body.accountId.length > 0;
 }
 
 export function isReceivableRepayment(value: unknown): value is { loanId: string; amount: number; date: string; destinationAccountId: string | null } {

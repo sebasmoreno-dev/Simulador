@@ -13,7 +13,9 @@ export async function loadWorkspace(token: string) {
 
 export const saveBudget = (token: string, state: BudgetState) => apiRequest('/api/budget', token, 'PUT', state);
 export const saveAccounts = (token: string, accounts: BankAccount[]) => apiRequest('/api/accounts', token, 'PUT', { accounts });
-export const registerDebtPayment = (token: string, payment: { accountId: string; amount: number; date: string; sourceAccountId: string | null }) => apiRequest<{ balance: number; sourceBalance: number | null }>('/api/debt-payments', token, 'POST', payment);
+export const registerDebtPayment = (token: string, payment: { accountId: string; amount: number; date: string; sourceAccountId: string | null; expenseId: string | null }) => apiRequest<{ balance: number; sourceBalance: number | null; expenseConcept: string | null }>('/api/debt-payments', token, 'POST', payment);
+export const createExpense = (token: string, expense: ExpenseEntry & { accountId: string }) => apiRequest<{ balance: number }>('/api/expenses', token, 'POST', expense);
+export const deleteExpense = (token: string, expenseId: string) => apiRequest<{ balance: number | null }>('/api/expenses', token, 'DELETE', { expenseId });
 export const saveExpenses = (token: string, expenses: ExpenseEntry[]) => apiRequest('/api/expenses', token, 'PUT', { expenses });
 export const saveScenarios = (token: string, scenarios: Scenario[]) => apiRequest('/api/scenarios', token, 'PUT', { scenarios });
 export const saveFinancialRecords = (token: string, records: { incomes: IncomeEntry[]; periods: MonthlyRecords }) => apiRequest('/api/financial-records', token, 'PUT', records);

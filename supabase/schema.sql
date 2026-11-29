@@ -50,6 +50,12 @@ create table if not exists public.expenses (
   primary key (user_id, id)
 );
 create index if not exists expenses_user_date_idx on public.expenses(user_id, date desc);
+-- Cuenta de liquidez de donde salió el dinero del gasto (null en gastos antiguos y en los creados por abonos a deudas).
+alter table public.expenses add column if not exists account_id text;
+alter table public.expenses drop constraint if exists expenses_account_fk;
+alter table public.expenses add constraint expenses_account_fk foreign key (user_id, account_id)
+  references public.bank_accounts(user_id, id) on delete set null (account_id);
+create index if not exists expenses_account_idx on public.expenses(user_id, account_id) where account_id is not null;
 
 create table if not exists public.scenarios (
   user_id uuid primary key references auth.users(id) on delete cascade,
@@ -139,18 +145,22 @@ $$;
 
 -- Firmas anteriores: se eliminan para que no queden sobrecargas sin movimiento de cuentas.
 drop function if exists public.register_debt_payment(text, bigint, date);
+drop function if exists public.register_debt_payment(text, bigint, date, text);
 drop function if exists public.repay_receivable(text, bigint, date);
 
 -- Abono a una deuda: baja el pasivo y, si se indica, descuenta el dinero de la cuenta de origen.
-create or replace function public.register_debt_payment(p_account_id text, p_amount bigint, p_date date, p_source_account_id text)
+-- Si llega p_expense_id, registra también el gasto del abono en la misma transacción. Ese gasto
+-- queda sin cuenta para que eliminarlo no devuelva dinero de un abono que sigue vigente.
+create or replace function public.register_debt_payment(p_account_id text, p_amount bigint, p_date date, p_source_account_id text, p_expense_id text)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
   remaining bigint;
+  debt_name text;
   source_balance bigint := null;
 begin
   if auth.uid() is null then raise exception 'Authentication required'; end if;
   if p_amount is null or p_amount <= 0 then raise exception 'Payment amount must be positive'; end if;
-  select balance into remaining from public.bank_accounts
+  select balance, name into remaining, debt_name from public.bank_accounts
     where user_id = auth.uid() and id = p_account_id and account_type = 'pasivo' for update;
   if not found then raise exception 'Debt account not found'; end if;
   if p_amount > remaining then raise exception 'Payment exceeds outstanding debt'; end if;
@@ -164,7 +174,48 @@ begin
   update public.bank_accounts set balance = balance - p_amount where user_id = auth.uid() and id = p_account_id;
   insert into public.debt_payments (user_id, account_id, payment_date, amount, source_account_id)
     values (auth.uid(), p_account_id, p_date, p_amount, p_source_account_id);
-  return pg_catalog.jsonb_build_object('debtBalance', remaining - p_amount, 'sourceBalance', source_balance);
+  if p_expense_id is not null then
+    insert into public.expenses (id, user_id, date, amount, concept, category_id, item_id, account_id)
+      values (p_expense_id, auth.uid(), p_date, p_amount, pg_catalog.left('Abono de deuda: ' || debt_name, 100), 'deuda', 'abono_deuda', null);
+  end if;
+  return pg_catalog.jsonb_build_object('debtBalance', remaining - p_amount, 'sourceBalance', source_balance, 'expenseConcept',
+    case when p_expense_id is null then null else pg_catalog.left('Abono de deuda: ' || debt_name, 100) end);
+end;
+$$;
+
+-- Gasto pagado desde una cuenta de liquidez: lo registra y descuenta el saldo en la misma transacción.
+create or replace function public.create_expense(p_id text, p_date date, p_amount bigint, p_concept text, p_category_id text, p_item_id text, p_account_id text)
+returns bigint language plpgsql set search_path = '' as $$
+declare
+  new_balance bigint;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  if p_amount is null or p_amount <= 0 then raise exception 'Expense amount must be positive'; end if;
+  update public.bank_accounts set balance = balance - p_amount
+    where user_id = auth.uid() and id = p_account_id and account_type = 'liquidez' and balance >= p_amount
+    returning balance into new_balance;
+  if not found then raise exception 'Account not found or insufficient balance'; end if;
+  insert into public.expenses (id, user_id, date, amount, concept, category_id, item_id, account_id)
+    values (p_id, auth.uid(), p_date, p_amount, p_concept, p_category_id, p_item_id, p_account_id);
+  return new_balance;
+end;
+$$;
+
+-- Elimina un gasto y devuelve el monto a su cuenta si todavía existe. Devuelve el nuevo saldo o null.
+create or replace function public.delete_expense(p_id text)
+returns bigint language plpgsql set search_path = '' as $$
+declare
+  expense public.expenses%rowtype;
+  new_balance bigint := null;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  delete from public.expenses where user_id = auth.uid() and id = p_id returning * into expense;
+  if not found then raise exception 'Expense not found'; end if;
+  if expense.account_id is not null then
+    update public.bank_accounts set balance = balance + expense.amount
+      where user_id = auth.uid() and id = expense.account_id returning balance into new_balance;
+  end if;
+  return new_balance;
 end;
 $$;
 
@@ -280,14 +331,18 @@ $$;
 
 revoke all on function public.replace_bank_accounts(jsonb) from public, anon;
 revoke all on function public.replace_expenses(jsonb) from public, anon;
-revoke all on function public.register_debt_payment(text, bigint, date, text) from public, anon;
+revoke all on function public.register_debt_payment(text, bigint, date, text, text) from public, anon;
+revoke all on function public.create_expense(text, date, bigint, text, text, text, text) from public, anon;
+revoke all on function public.delete_expense(text) from public, anon;
 revoke all on function public.create_receivable(text, text, text, bigint, date, date, text) from public, anon;
 revoke all on function public.repay_receivable(text, bigint, date, text) from public, anon;
 revoke all on function public.update_receivable_source(text, text) from public, anon;
 revoke all on function public.delete_receivable(text) from public, anon;
 grant execute on function public.replace_bank_accounts(jsonb) to authenticated;
 grant execute on function public.replace_expenses(jsonb) to authenticated;
-grant execute on function public.register_debt_payment(text, bigint, date, text) to authenticated;
+grant execute on function public.register_debt_payment(text, bigint, date, text, text) to authenticated;
+grant execute on function public.create_expense(text, date, bigint, text, text, text, text) to authenticated;
+grant execute on function public.delete_expense(text) to authenticated;
 grant execute on function public.create_receivable(text, text, text, bigint, date, date, text) to authenticated;
 grant execute on function public.repay_receivable(text, bigint, date, text) to authenticated;
 grant execute on function public.update_receivable_source(text, text) to authenticated;

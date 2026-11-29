@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isAccountList, isBudgetState, isDebtPayment, isExpenseList, isFinancialRecords, isReceivableRepayment, isReceivableSourceChange, isScenarios } from '@/lib/supabase/server';
+import { isAccountList, isBudgetState, isDebtPayment, isExpenseInput, isExpenseList, isFinancialRecords, isReceivableRepayment, isReceivableSourceChange, isScenarios } from '@/lib/supabase/server';
 import { DEFAULT_STATE } from '@/lib/default-state';
 
 describe('isBudgetState', () => {
@@ -121,11 +121,17 @@ describe('isFinancialRecords', () => {
 });
 
 describe('isDebtPayment', () => {
-  const payment = { accountId: 'debt-1', amount: 50000, date: '2026-11-29', sourceAccountId: 'cash-1' };
+  const payment = { accountId: 'debt-1', amount: 50000, date: '2026-11-29', sourceAccountId: 'cash-1', expenseId: null };
 
   it('acepta un abono con o sin cuenta de origen', () => {
     expect(isDebtPayment(payment)).toBe(true);
     expect(isDebtPayment({ ...payment, sourceAccountId: null })).toBe(true);
+  });
+
+  it('acepta registrar o no el gasto del abono', () => {
+    expect(isDebtPayment({ ...payment, expenseId: 'expense-1' })).toBe(true);
+    expect(isDebtPayment({ ...payment, expenseId: '' })).toBe(false);
+    expect(isDebtPayment({ ...payment, expenseId: undefined })).toBe(false);
   });
 
   it('rechaza que la deuda se pague desde sí misma', () => {
@@ -165,5 +171,33 @@ describe('isReceivableSourceChange', () => {
     expect(isReceivableSourceChange({ loanId: 'loan-1' })).toBe(false);
     expect(isReceivableSourceChange({ loanId: 1, sourceAccountId: null })).toBe(false);
     expect(isReceivableSourceChange(null)).toBe(false);
+  });
+});
+
+describe('isExpenseInput', () => {
+  const expense = { id: 'expense-1', date: '2026-11-29', amount: 45000, concept: 'Mercado', categoryId: 'hogar', itemId: 'mercado', accountId: 'cash-1' };
+
+  it('acepta un gasto con cuenta de pago', () => {
+    expect(isExpenseInput(expense)).toBe(true);
+  });
+
+  it('rechaza un gasto sin cuenta de pago', () => {
+    expect(isExpenseInput({ ...expense, accountId: null })).toBe(false);
+    expect(isExpenseInput({ ...expense, accountId: '' })).toBe(false);
+    expect(isExpenseInput({ ...expense, accountId: undefined })).toBe(false);
+  });
+
+  it('rechaza montos en cero, negativos o con decimales', () => {
+    expect(isExpenseInput({ ...expense, amount: 0 })).toBe(false);
+    expect(isExpenseInput({ ...expense, amount: -100 })).toBe(false);
+    expect(isExpenseInput({ ...expense, amount: 100.5 })).toBe(false);
+  });
+
+  it('rechaza fechas, conceptos y rubros inválidos', () => {
+    expect(isExpenseInput({ ...expense, date: '29/11/2026' })).toBe(false);
+    expect(isExpenseInput({ ...expense, concept: '   ' })).toBe(false);
+    expect(isExpenseInput({ ...expense, concept: 'x'.repeat(101) })).toBe(false);
+    expect(isExpenseInput({ ...expense, categoryId: '' })).toBe(false);
+    expect(isExpenseInput(null)).toBe(false);
   });
 });

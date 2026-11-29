@@ -9,7 +9,7 @@ export async function GET(request: NextRequest) {
     const [budget, accounts, expenses, scenarios, records, receivables] = await Promise.all([
       db.from('budgets').select('state').maybeSingle(),
       db.from('bank_accounts').select('id,name,balance,account_type').order('created_at'),
-      db.from('expenses').select('id,date,amount,concept,category_id,item_id').order('date', { ascending: false }),
+      db.from('expenses').select('id,date,amount,concept,category_id,item_id,account_id').order('date', { ascending: false }),
       db.from('scenarios').select('slots').maybeSingle(),
       db.from('financial_records').select('incomes,loans,periods').maybeSingle(),
       db.from('receivables').select('id,person,concept,amount,repayments,date,due_date,source_account_id').order('date', { ascending: false }),
@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
     return Response.json({
       budget: budget.data?.state ?? null,
       accounts: accounts.data ?? [],
-      expenses: (expenses.data ?? []).map(row => ({ id: row.id, date: row.date, amount: row.amount, concept: row.concept, categoryId: row.category_id, itemId: row.item_id })),
+      expenses: (expenses.data ?? []).map(row => ({ id: row.id, date: row.date, amount: row.amount, concept: row.concept, categoryId: row.category_id, itemId: row.item_id, accountId: row.account_id })),
       scenarios: scenarios.data?.slots ?? [null, null, null],
       incomes: records.data?.incomes ?? [], loans: (receivables.data ?? []).map(row => ({ id: row.id, person: row.person, concept: row.concept, amount: row.amount, repayments: row.repayments, date: row.date, dueDate: row.due_date, sourceAccountId: row.source_account_id })), periods: records.data?.periods ?? {},
     });

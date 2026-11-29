@@ -8,7 +8,7 @@
 .form, .breakdown, .history { border: 1px solid var(--border); border-radius: 15px; background: var(--surface); padding: 18px; }
 .form { display: flex; flex-direction: column; gap: 9px; h3 { margin: 0; font-size: 15px; } > p { margin: -4px 0 8px; color: var(--muted); font-size: 13px; line-height: 1.5; } > label { margin-top: 4px; color: var(--muted); font-size: 13px; font-weight: 700; } > input, select { width: 100%; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 9px; color: var(--text); background: var(--page); font-size: 14px; outline-color: #2563eb; } }
 .amount { display: flex; align-items: center; gap: 5px; border: 1px solid var(--border); border-radius: 9px; padding: 0 9px; background: var(--page); color: var(--muted); input { width: 100%; min-width: 0; padding: 10px 0; border: 0; outline: 0; color: var(--text); background: transparent; font-size: 14px; } }
-.submit { margin-top: 5px; padding: 11px; border: 0; border-radius: 9px; background: #2563eb; color: white; font-size: 14px; font-weight: 750; }
+.submit { margin-top: 5px; padding: 11px; border: 0; border-radius: 9px; background: #2563eb; color: white; font-size: 14px; font-weight: 750; &:disabled { opacity: .6; cursor: wait; } }
 .error { color: #e11d48; font-size: 13px; margin: 2px 0; }
 .subheading { align-items: flex-start; > strong { color: #2563eb; font-size: 15px; } }
 .rows { display: grid; max-height: 440px; overflow-y: auto; padding-right: 3px; margin-top: 13px; }

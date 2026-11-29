@@ -11,9 +11,10 @@ export async function POST(request: NextRequest) {
       p_amount: body.amount,
       p_date: body.date,
       p_source_account_id: body.sourceAccountId,
+      p_expense_id: body.expenseId,
     });
     if (error) throw new ApiError(error.message, 400);
-    const result = data as { debtBalance: number; sourceBalance: number | null };
-    return Response.json({ balance: result.debtBalance, sourceBalance: result.sourceBalance });
+    const result = data as { debtBalance: number; sourceBalance: number | null; expenseConcept: string | null };
+    return Response.json({ balance: result.debtBalance, sourceBalance: result.sourceBalance, expenseConcept: result.expenseConcept });
   } catch (error) { return jsonError(error); }
 }
