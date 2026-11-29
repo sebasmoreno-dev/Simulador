@@ -3,13 +3,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Doughnut } from 'react-chartjs-2';
 import { ArcElement, Chart as ChartJS, Legend, Tooltip } from 'chart.js';
-import type { BankAccount, BudgetState, ExpenseEntry, Scenario, IncomeEntry, LoanReceivable, MonthlyRecords } from '@/types/budget';
+import type { AccountTransfer, BankAccount, BudgetState, ExpenseEntry, Scenario, IncomeEntry, LoanReceivable, MonthlyRecords } from '@/types/budget';
 import { DEFAULT_STATE } from '@/lib/default-state';
 import { calculate, formatCOP, formatNumber, parseAmount, SCENARIOS_KEY, STORAGE_KEY, THEME_KEY } from '@/lib/budget';
-import { createExpense, createReceivable, deleteExpense, deleteReceivable, loadWorkspace, registerDebtPayment, repayReceivable, saveAccounts, saveBudget, saveExpenses, saveScenarios, saveFinancialRecords, updateReceivableSource } from '@/lib/api';
+import { createAccountTransfer, createExpense, deleteAccountTransfer, createReceivable, deleteExpense, deleteReceivable, loadWorkspace, registerDebtPayment, repayReceivable, saveAccounts, saveBudget, saveExpenses, saveScenarios, saveFinancialRecords, updateReceivableSource } from '@/lib/api';
 import { getSupabaseBrowserClient } from '@/lib/supabase/browser';
 import type { Session } from '@supabase/supabase-js';
 import ExpenseRegister from './ExpenseRegister';
+import AccountTransfers from './AccountTransfers';
 import AccountBalances from './AccountBalances';
 import AuthPanel from './AuthPanel';
 import IncomeRegister from './IncomeRegister';
@@ -24,6 +25,7 @@ export default function BudgetApp() {
   const [scenarios, setScenarios] = useState<Scenario[]>([null, null, null]);
   const [entries, setEntries] = useState<ExpenseEntry[]>([]);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
+  const [transfers, setTransfers] = useState<AccountTransfer[]>([]);
   const [view, setView] = useState<'budget' | 'expenses' | 'accounts' | 'incomes' | 'loans'>('budget');
   const [incomes, setIncomes] = useState<IncomeEntry[]>([]);
   const [loans, setLoans] = useState<LoanReceivable[]>([]);
@@ -80,7 +82,7 @@ export default function BudgetApp() {
       // Los gastos locales antiguos se suben una sola vez y sin cuenta; los nuevos se guardan uno a uno.
       if (migrateLocal && localEntries.length) saveExpenses(session.access_token, localEntries).catch(error => setToast(error.message));
       setScenarios(migrateLocal ? localScenarios : remote.scenarios);
-      setIncomes(remote.incomes || []); setLoans(remote.loans || []); setPeriods(remote.periods || {});
+      setTransfers(remote.transfers || []); setIncomes(remote.incomes || []); setLoans(remote.loans || []); setPeriods(remote.periods || {});
       loadedUserId.current = session.user.id;
       setReady(true);
     }).catch(error => { if (active) setWorkspaceError(error instanceof Error ? error.message : 'No se pudieron cargar tus datos.'); });
@@ -104,6 +106,21 @@ export default function BudgetApp() {
     setEntries(prev => [...prev, expense]);
     applyBalances([{ id: entry.accountId, balance }]);
     setToast('Gasto registrado');
+  };
+  const addTransfer = async (transfer: Omit<AccountTransfer, 'id' | 'fromAccountId' | 'toAccountId'> & { fromAccountId: string; toAccountId: string }) => {
+    if (!session) throw new Error('Inicia sesión para registrar una transferencia.');
+    const record = { ...transfer, id: `transfer_${Date.now()}_${Math.random().toString(36).slice(2, 7)}` };
+    const { accounts: changes } = await createAccountTransfer(session.access_token, record);
+    setTransfers(prev => [record, ...prev]);
+    applyBalances(changes);
+    setToast('Transferencia registrada');
+  };
+  const removeTransfer = async (transferId: string) => {
+    if (!session) throw new Error('Inicia sesión para eliminar la transferencia.');
+    const { accounts: changes } = await deleteAccountTransfer(session.access_token, transferId);
+    setTransfers(prev => prev.filter(item => item.id !== transferId));
+    applyBalances(changes);
+    setToast('Transferencia eliminada');
   };
   const removeExpense = async (expenseId: string) => {
     if (!session) { setToast('Inicia sesión para eliminar el gasto.'); return; }
@@ -183,7 +200,7 @@ export default function BudgetApp() {
     <header className={styles.topbar}><div className={styles.topbarInner}><div className={styles.brand}><div className={styles.brandIcon}>$</div><div><h1>Simulador de Presupuesto</h1><p>Hola, {displayName} · Datos sincronizados</p></div></div><div className={styles.actions}><button onClick={copySummary}>Copiar resumen</button><button onClick={exportCSV}>Descargar CSV</button><button className={styles.reset} onClick={() => { setState(clone(DEFAULT_STATE)); setToast('Valores base restaurados'); }}>Restaurar base</button><button onClick={() => getSupabaseBrowserClient()?.auth.signOut()}>Cerrar sesión</button><button className={styles.themeButton} aria-label="Cambiar tema" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? '☀' : '☾'}</button></div></div></header>
     <main className={styles.main}>
       <nav className={styles.tabs} aria-label="Secciones del presupuesto"><button className={view === 'budget' ? styles.activeTab : ''} onClick={() => setView('budget')}>Presupuesto</button><button className={view === 'expenses' ? styles.activeTab : ''} onClick={() => setView('expenses')}>Registro de gastos <span>{entries.length}</span></button><button className={view === 'incomes' ? styles.activeTab : ''} onClick={() => setView('incomes')}>Ingresos</button><button className={view === 'loans' ? styles.activeTab : ''} onClick={() => setView('loans')}>Por cobrar</button><button className={view === 'accounts' ? styles.activeTab : ''} onClick={() => setView('accounts')}>Cuentas y patrimonio</button></nav>
-      {view === 'expenses' ? <ExpenseRegister categories={state.categories} entries={entries} accounts={accounts} onAdd={addExpense} onDelete={removeExpense} /> : view === 'accounts' ? <AccountBalances accounts={accounts} onChange={setAccounts} onPayDebt={payDebt} /> : view === 'incomes' ? <IncomeRegister incomes={incomes} loans={loans} accounts={accounts} expenses={entries} periods={periods} onIncomes={setIncomes} onPeriods={setPeriods} /> : view === 'loans' ? <LoansReceivable loans={loans} accounts={accounts} onCreate={addReceivable} onRepay={repayReceivableLoan} onChangeSource={changeReceivableSource} onDelete={removeReceivable} /> : <>
+      {view === 'expenses' ? <ExpenseRegister categories={state.categories} entries={entries} accounts={accounts} onAdd={addExpense} onDelete={removeExpense} /> : view === 'accounts' ? <><AccountBalances accounts={accounts} onChange={setAccounts} onPayDebt={payDebt} /><AccountTransfers accounts={accounts} transfers={transfers} onCreate={addTransfer} onDelete={removeTransfer} /></> : view === 'incomes' ? <IncomeRegister incomes={incomes} loans={loans} accounts={accounts} expenses={entries} periods={periods} onIncomes={setIncomes} onPeriods={setPeriods} /> : view === 'loans' ? <LoansReceivable loans={loans} accounts={accounts} onCreate={addReceivable} onRepay={repayReceivableLoan} onChangeSource={changeReceivableSource} onDelete={removeReceivable} /> : <>
       <section className={styles.topGrid}>
         <article className={`${styles.card} ${styles.incomeCard}`}><div><div className={styles.cardHeading}><label htmlFor="income">INGRESO NETO MENSUAL</label><span className={styles.saved}>● Guardado auto</span></div><div className={styles.incomeInput}><span>$</span><input id="income" inputMode="numeric" value={formatNumber(state.income)} onChange={e => changeIncome(parseAmount(e.target.value))} /><small>COP</small></div></div><div className={styles.quick}><span>Ajuste rápido:</span><div>{[-100000, 100000, 500000].map(value => <button key={value} onClick={() => changeIncome(state.income + value)}>{value < 0 ? '-' : '+'}{Math.abs(value / 1000)}k</button>)}<button className={styles.baseButton} onClick={() => changeIncome(4900000)}>$4.9M</button></div></div></article>
         <article className={`${styles.card} ${styles.scenariosCard}`}><div className={styles.sectionHeading}><div><h2>▣　Escenarios personalizados</h2><p>Guarda hasta 3 configuraciones de mes para compararlas cuando quieras.</p></div></div><div className={styles.scenarios}>{scenarios.map((scenario, index) => <div key={index} className={styles.scenario}>{scenario ? <><div className={styles.scenarioName}>{scenario.name}<button aria-label="Eliminar escenario" onClick={() => setScenarios(prev => prev.map((item, i) => i === index ? null : item))}>×</button></div><p>Ahorro: <strong className={scenario.state.income - calculate(scenario.state).totalExpenses >= 0 ? styles.positive : styles.negative}>{formatCOP(scenario.state.income - calculate(scenario.state).totalExpenses)}</strong></p><div className={styles.scenarioActions}><button onClick={() => { setState(clone(scenario.state)); setToast(`Escenario «${scenario.name}» cargado`); }}>Cargar</button><button onClick={() => saveSlotOpen(index)} title="Sobrescribir">Guardar</button></div></> : <button className={styles.emptySlot} onClick={() => saveSlotOpen(index)}><b>＋ Guardar escenario {index + 1}</b><small>Espacio disponible</small></button>}</div>)}</div></article>

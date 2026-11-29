@@ -90,6 +90,28 @@ create table if not exists public.receivables (
 create index if not exists receivables_user_due_date_idx on public.receivables(user_id, due_date);
 create index if not exists receivables_source_account_idx on public.receivables(user_id, source_account_id) where source_account_id is not null;
 
+-- Transferencias entre cuentas de liquidez (retiros a efectivo, consignaciones, banco a banco).
+-- Si se elimina una cuenta, la transferencia se conserva con esa cuenta en null.
+create table if not exists public.account_transfers (
+  id text not null,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  date date not null,
+  amount bigint not null check (amount > 0),
+  concept text not null default '' check (char_length(concept) <= 100),
+  from_account_id text,
+  to_account_id text,
+  created_at timestamptz not null default now(),
+  primary key (user_id, id),
+  constraint account_transfers_distinct_accounts check (from_account_id <> to_account_id),
+  constraint account_transfers_from_account_fk foreign key (user_id, from_account_id)
+    references public.bank_accounts(user_id, id) on delete set null (from_account_id),
+  constraint account_transfers_to_account_fk foreign key (user_id, to_account_id)
+    references public.bank_accounts(user_id, id) on delete set null (to_account_id)
+);
+create index if not exists account_transfers_user_date_idx on public.account_transfers(user_id, date desc);
+create index if not exists account_transfers_from_account_idx on public.account_transfers(user_id, from_account_id) where from_account_id is not null;
+create index if not exists account_transfers_to_account_idx on public.account_transfers(user_id, to_account_id) where to_account_id is not null;
+
 -- Migrate existing JSON loans once; old records have no linked source account.
 insert into public.receivables (id, user_id, person, concept, amount, repayments, date, due_date)
 select loan->>'id', fr.user_id, loan->>'person', coalesce(loan->>'concept', ''), (loan->>'amount')::bigint,
@@ -107,6 +129,7 @@ alter table public.expenses enable row level security;
 alter table public.scenarios enable row level security;
 alter table public.financial_records enable row level security;
 alter table public.receivables enable row level security;
+alter table public.account_transfers enable row level security;
 
 drop policy if exists "Users manage own budget" on public.budgets;
 create policy "Users manage own budget" on public.budgets for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
@@ -122,11 +145,15 @@ drop policy if exists "Users manage own financial records" on public.financial_r
 create policy "Users manage own financial records" on public.financial_records for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 drop policy if exists "Users manage own receivables" on public.receivables;
 create policy "Users manage own receivables" on public.receivables for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+drop policy if exists "Users manage own account transfers" on public.account_transfers;
+create policy "Users manage own account transfers" on public.account_transfers for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 
 grant usage on schema public to authenticated;
 revoke all on public.budgets, public.bank_accounts, public.debt_payments, public.expenses, public.scenarios, public.financial_records, public.receivables from anon, authenticated;
 grant select, insert, update, delete on public.budgets, public.bank_accounts, public.debt_payments, public.expenses, public.scenarios, public.financial_records, public.receivables to authenticated;
 grant usage, select on sequence public.debt_payments_id_seq to authenticated;
+revoke all on public.account_transfers from anon, authenticated;
+grant select, insert, delete on public.account_transfers to authenticated;
 
 -- Transactional replacements: if an insert fails, the previous list is preserved.
 create or replace function public.replace_bank_accounts(items jsonb)
@@ -198,6 +225,69 @@ begin
   insert into public.expenses (id, user_id, date, amount, concept, category_id, item_id, account_id)
     values (p_id, auth.uid(), p_date, p_amount, p_concept, p_category_id, p_item_id, p_account_id);
   return new_balance;
+end;
+$$;
+
+-- Transferencia entre dos cuentas de liquidez. Devuelve [{id, balance}] de las dos cuentas.
+create or replace function public.create_account_transfer(p_id text, p_date date, p_amount bigint, p_concept text, p_from_account_id text, p_to_account_id text)
+returns jsonb language plpgsql set search_path = '' as $$
+declare
+  from_balance bigint;
+  to_balance bigint;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  if p_amount is null or p_amount <= 0 then raise exception 'Transfer amount must be positive'; end if;
+  if p_from_account_id is null or p_to_account_id is null or p_from_account_id = p_to_account_id then
+    raise exception 'Transfer accounts must be different';
+  end if;
+  update public.bank_accounts set balance = balance - p_amount
+    where user_id = auth.uid() and id = p_from_account_id and account_type = 'liquidez' and balance >= p_amount
+    returning balance into from_balance;
+  if not found then raise exception 'Source account not found or insufficient balance'; end if;
+  update public.bank_accounts set balance = balance + p_amount
+    where user_id = auth.uid() and id = p_to_account_id and account_type = 'liquidez'
+    returning balance into to_balance;
+  if not found then raise exception 'Destination account not found'; end if;
+  insert into public.account_transfers (id, user_id, date, amount, concept, from_account_id, to_account_id)
+    values (p_id, auth.uid(), p_date, p_amount, coalesce(p_concept, ''), p_from_account_id, p_to_account_id);
+  return pg_catalog.jsonb_build_array(
+    pg_catalog.jsonb_build_object('id', p_from_account_id, 'balance', from_balance),
+    pg_catalog.jsonb_build_object('id', p_to_account_id, 'balance', to_balance));
+end;
+$$;
+
+-- Revierte una transferencia: el dinero vuelve al origen. Falla si el destino ya no tiene ese saldo.
+-- Si alguna de las cuentas fue eliminada, solo se ajusta la que existe. Devuelve [{id, balance}].
+create or replace function public.delete_account_transfer(p_id text)
+returns jsonb language plpgsql set search_path = '' as $$
+declare
+  transfer public.account_transfers%rowtype;
+  changed jsonb := '[]'::jsonb;
+  new_balance bigint;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  delete from public.account_transfers where user_id = auth.uid() and id = p_id returning * into transfer;
+  if not found then raise exception 'Transfer not found'; end if;
+  if transfer.to_account_id is not null then
+    update public.bank_accounts set balance = balance - transfer.amount
+      where user_id = auth.uid() and id = transfer.to_account_id and balance >= transfer.amount
+      returning balance into new_balance;
+    if not found and exists (select 1 from public.bank_accounts where user_id = auth.uid() and id = transfer.to_account_id) then
+      raise exception 'Destination account has insufficient balance';
+    end if;
+    if found then
+      changed := changed || pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object('id', transfer.to_account_id, 'balance', new_balance));
+    end if;
+  end if;
+  if transfer.from_account_id is not null then
+    update public.bank_accounts set balance = balance + transfer.amount
+      where user_id = auth.uid() and id = transfer.from_account_id
+      returning balance into new_balance;
+    if found then
+      changed := changed || pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object('id', transfer.from_account_id, 'balance', new_balance));
+    end if;
+  end if;
+  return changed;
 end;
 $$;
 
@@ -334,6 +424,8 @@ revoke all on function public.replace_expenses(jsonb) from public, anon;
 revoke all on function public.register_debt_payment(text, bigint, date, text, text) from public, anon;
 revoke all on function public.create_expense(text, date, bigint, text, text, text, text) from public, anon;
 revoke all on function public.delete_expense(text) from public, anon;
+revoke all on function public.create_account_transfer(text, date, bigint, text, text, text) from public, anon;
+revoke all on function public.delete_account_transfer(text) from public, anon;
 revoke all on function public.create_receivable(text, text, text, bigint, date, date, text) from public, anon;
 revoke all on function public.repay_receivable(text, bigint, date, text) from public, anon;
 revoke all on function public.update_receivable_source(text, text) from public, anon;
@@ -343,6 +435,8 @@ grant execute on function public.replace_expenses(jsonb) to authenticated;
 grant execute on function public.register_debt_payment(text, bigint, date, text, text) to authenticated;
 grant execute on function public.create_expense(text, date, bigint, text, text, text, text) to authenticated;
 grant execute on function public.delete_expense(text) to authenticated;
+grant execute on function public.create_account_transfer(text, date, bigint, text, text, text) to authenticated;
+grant execute on function public.delete_account_transfer(text) to authenticated;
 grant execute on function public.create_receivable(text, text, text, bigint, date, date, text) to authenticated;
 grant execute on function public.repay_receivable(text, bigint, date, text) to authenticated;
 grant execute on function public.update_receivable_source(text, text) to authenticated;

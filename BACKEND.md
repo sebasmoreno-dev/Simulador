@@ -3,7 +3,7 @@
 ## Configuración inicial
 
 1. En Supabase abre el proyecto y entra a **SQL Editor → New query**.
-2. Copia y ejecuta el contenido de [`supabase/schema.sql`](supabase/schema.sql). Esto crea las tablas `budgets`, `bank_accounts`, `expenses` y `scenarios`, activa Row Level Security (RLS) y limita cada fila a la persona autenticada que la creó.
+2. Copia y ejecuta el contenido de [`supabase/schema.sql`](supabase/schema.sql). Esto crea las tablas `budgets`, `bank_accounts`, `debt_payments`, `expenses`, `account_transfers`, `scenarios`, `financial_records` y `receivables`, activa Row Level Security (RLS) y limita cada fila a la persona autenticada que la creó.
 3. En Supabase abre **Project Settings → API Keys** (o **Data API** según la versión del panel). Copia el **Project URL** y la **publishable key** (`sb_publishable_...`). También se acepta la `anon` key heredada. No copies `service_role` ni una `secret` key al navegador.
 4. En la raíz del proyecto, crea `.env.local` copiando `.env.example` y reemplaza los valores:
 
@@ -30,6 +30,8 @@ Las rutas de API están en Next.js y se ejecutan en el servidor Node. Todas requ
 | `POST /api/expenses` | Registra un gasto y descuenta el monto de la cuenta de pago, que debe ser de tipo `liquidez` y tener saldo suficiente. Cuerpo: `{ "id", "date", "amount", "concept", "categoryId", "itemId", "accountId" }`. |
 | `DELETE /api/expenses` | Elimina un gasto y devuelve el monto a su cuenta de pago, si todavía existe. Cuerpo: `{ "expenseId" }`. |
 | `PUT /api/scenarios` | Guarda los tres espacios de escenarios, incluidos los espacios vacíos. Cuerpo: `{ "scenarios": [...] }`. |
+| `POST /api/transfers` | Mueve dinero entre dos cuentas de tipo `liquidez` distintas (por ejemplo, un retiro del banco al efectivo); falla si el origen no tiene saldo suficiente. Cuerpo: `{ "id", "date", "amount", "concept", "fromAccountId", "toAccountId" }`. |
+| `DELETE /api/transfers` | Elimina una transferencia y revierte los saldos; falla si la cuenta de destino ya no tiene ese dinero. Cuerpo: `{ "transferId" }`. |
 | `PUT /api/financial-records` | Guarda ingresos y cierres mensuales. Cuerpo: `{ "incomes": [...], "periods": {...} }`. |
 | `POST /api/debt-payments` | Abona a una deuda (`pasivo`) y descuenta el monto de la cuenta de origen si se indica. Si `expenseId` no es null, registra también el gasto del abono (sin cuenta, porque el dinero ya salió con el abono). Cuerpo: `{ "accountId", "amount", "date", "sourceAccountId" \| null, "expenseId" \| null }`. |
 | `POST /api/receivables` | Registra un préstamo por cobrar y descuenta el monto de la cuenta de origen si se indica. |
@@ -37,7 +39,7 @@ Las rutas de API están en Next.js y se ejecutan en el servidor Node. Todas requ
 | `PUT /api/receivables/source` | Cambia la cuenta de origen de un préstamo: el saldo pendiente vuelve a la cuenta anterior y sale de la nueva. Cuerpo: `{ "loanId", "sourceAccountId" \| null }`. |
 | `DELETE /api/receivables` | Elimina un préstamo y devuelve el saldo pendiente a la cuenta de origen. Cuerpo: `{ "loanId" }`. |
 
-Los movimientos de dinero entre cuentas (gastos, abonos, préstamos, devoluciones y cambios de cuenta de origen) se hacen en una sola función de Postgres, así que el saldo nunca queda a medias. Las cuentas de tipo `pasivo` no pueden prestar, recibir devoluciones ni pagar abonos.
+Los movimientos de dinero entre cuentas (gastos, transferencias, abonos, préstamos, devoluciones y cambios de cuenta de origen) se hacen en una sola función de Postgres, así que el saldo nunca queda a medias. Las cuentas de tipo `pasivo` no pueden prestar, recibir devoluciones ni pagar abonos.
 
 Los endpoints de colección usan reemplazo completo porque el estado actual de la interfaz administra las listas en conjunto. Las funciones cliente que llaman a estas rutas están en [`src/lib/api.ts`](src/lib/api.ts). La autenticación del navegador está en [`src/lib/supabase/browser.ts`](src/lib/supabase/browser.ts); la validación de sesión y la conexión protegida de servidor están en [`src/lib/supabase/server.ts`](src/lib/supabase/server.ts).
 

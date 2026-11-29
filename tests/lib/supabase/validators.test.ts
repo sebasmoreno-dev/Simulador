@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isAccountList, isBudgetState, isDebtPayment, isExpenseInput, isExpenseList, isFinancialRecords, isReceivableRepayment, isReceivableSourceChange, isScenarios } from '@/lib/supabase/server';
+import { isAccountList, isAccountTransferInput, isBudgetState, isDebtPayment, isExpenseInput, isExpenseList, isFinancialRecords, isReceivableRepayment, isReceivableSourceChange, isScenarios } from '@/lib/supabase/server';
 import { DEFAULT_STATE } from '@/lib/default-state';
 
 describe('isBudgetState', () => {
@@ -199,5 +199,36 @@ describe('isExpenseInput', () => {
     expect(isExpenseInput({ ...expense, concept: 'x'.repeat(101) })).toBe(false);
     expect(isExpenseInput({ ...expense, categoryId: '' })).toBe(false);
     expect(isExpenseInput(null)).toBe(false);
+  });
+});
+
+describe('isAccountTransferInput', () => {
+  const transfer = { id: 'transfer-1', date: '2026-11-29', amount: 200000, concept: 'Retiro en cajero', fromAccountId: 'bank-1', toAccountId: 'cash-1' };
+
+  it('acepta una transferencia con o sin concepto', () => {
+    expect(isAccountTransferInput(transfer)).toBe(true);
+    expect(isAccountTransferInput({ ...transfer, concept: '' })).toBe(true);
+  });
+
+  it('rechaza transferir a la misma cuenta', () => {
+    expect(isAccountTransferInput({ ...transfer, toAccountId: 'bank-1' })).toBe(false);
+  });
+
+  it('rechaza cuentas vacías o ausentes', () => {
+    expect(isAccountTransferInput({ ...transfer, fromAccountId: '' })).toBe(false);
+    expect(isAccountTransferInput({ ...transfer, toAccountId: null })).toBe(false);
+  });
+
+  it('rechaza montos en cero, negativos o con decimales', () => {
+    expect(isAccountTransferInput({ ...transfer, amount: 0 })).toBe(false);
+    expect(isAccountTransferInput({ ...transfer, amount: -1 })).toBe(false);
+    expect(isAccountTransferInput({ ...transfer, amount: 1000.5 })).toBe(false);
+  });
+
+  it('rechaza fechas y conceptos inválidos', () => {
+    expect(isAccountTransferInput({ ...transfer, date: '2026-11' })).toBe(false);
+    expect(isAccountTransferInput({ ...transfer, concept: 'x'.repeat(101) })).toBe(false);
+    expect(isAccountTransferInput({ ...transfer, concept: undefined })).toBe(false);
+    expect(isAccountTransferInput(null)).toBe(false);
   });
 });

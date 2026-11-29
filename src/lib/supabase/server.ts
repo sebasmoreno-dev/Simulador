@@ -94,6 +94,19 @@ export function isDebtPayment(value: unknown): value is { accountId: string; amo
     && isOptionalAccountId(body.expenseId);
 }
 
+// Transferencia nueva entre dos cuentas distintas (la base de datos exige que sean de liquidez).
+export function isAccountTransferInput(value: unknown): value is { id: string; date: string; amount: number; concept: string; fromAccountId: string; toAccountId: string } {
+  if (!value || typeof value !== 'object') return false;
+  const body = value as { id?: unknown; date?: unknown; amount?: unknown; concept?: unknown; fromAccountId?: unknown; toAccountId?: unknown };
+  return typeof body.id === 'string' && body.id.length > 0
+    && isIsoDate(body.date)
+    && isPositiveAmount(body.amount)
+    && typeof body.concept === 'string' && body.concept.length <= 100
+    && typeof body.fromAccountId === 'string' && body.fromAccountId.length > 0
+    && typeof body.toAccountId === 'string' && body.toAccountId.length > 0
+    && body.fromAccountId !== body.toAccountId;
+}
+
 // Gasto nuevo: siempre sale de una cuenta (la base de datos exige que sea de liquidez).
 export function isExpenseInput(value: unknown): value is { id: string; date: string; amount: number; concept: string; categoryId: string; itemId: string; accountId: string } {
   if (!value || typeof value !== 'object') return false;

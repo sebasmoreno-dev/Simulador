@@ -1,0 +1,23 @@
+.columns { display: grid; grid-template-columns: minmax(260px, .8fr) minmax(0, 1.6fr); gap: 16px; align-items: start; }
+.form, .list { min-width: 0; border: 1px solid var(--border); border-radius: 15px; background: var(--surface); padding: 18px; }
+.form { display: flex; flex-direction: column; gap: 9px; }
+.form > label { margin-top: 4px; color: var(--muted); font-size: 13px; font-weight: 700; }
+.form > input, .form > select { width: 100%; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 9px; color: var(--text); background: var(--page); font-size: 14px; outline-color: #2563eb; }
+.form h3, .list h3 { margin: 0; font-size: 15px; }
+.form > p { margin: -4px 0 8px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.list > p { margin: 5px 0 0; color: var(--muted); font-size: 13px; }
+.amount { display: flex; align-items: center; gap: 5px; border: 1px solid var(--border); border-radius: 9px; padding: 0 9px; background: var(--page); color: var(--muted); }
+.amount input { width: 100%; min-width: 0; padding: 10px 0; border: 0; outline: 0; color: var(--text); background: transparent; font-size: 14px; }
+.submit { margin-top: 5px; padding: 11px; border: 1px solid #1d4ed8; border-radius: 10px; background: #2563eb; color: white; font-size: 14px; font-weight: 750; cursor: pointer; }
+.submit:disabled { opacity: .6; cursor: not-allowed; }
+.form > .hint { margin: 0; color: var(--muted); font-size: 13px; }
+.form > .error { margin: 0; color: #be123c; font-size: 13px; }
+.rows { display: grid; margin-top: 12px; }
+.row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.row:last-child { border-bottom: 0; }
+.detail { display: grid; gap: 3px; flex: 1; min-width: 0; }
+.detail small { color: var(--muted); font-size: 12px; }
+.delete { border: 1px solid #fecdd3; border-radius: 8px; padding: 8px 10px; color: #be123c; background: #fff1f2; font-size: 13px; font-weight: 700; cursor: pointer; }
+.empty { padding: 24px 8px 10px; text-align: center; color: var(--muted); font-size: 14px; }
+@media (max-width: 760px) { .columns { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .form, .list { padding: 14px; } .row { flex-wrap: wrap; gap: 8px; } }
