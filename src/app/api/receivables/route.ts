@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { ApiError, getUserClient, jsonError, readJson } from '@/lib/supabase/server';
+import { ApiError, getUserClient, isReceivableRepayment, jsonError, readJson } from '@/lib/supabase/server';
 
 const isDate = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 
@@ -18,8 +18,8 @@ export async function PATCH(request: NextRequest) {
   try {
     const { db } = await getUserClient(request);
     const body = await readJson(request);
-    if (!body || typeof body.loanId !== 'string' || !Number.isSafeInteger(body.amount) || body.amount <= 0 || !isDate(body.date)) throw new ApiError('Los datos de la devolución no son válidos.');
-    const { data, error } = await db.rpc('repay_receivable', { p_id: body.loanId, p_payment_amount: body.amount, p_payment_date: body.date });
+    if (!isReceivableRepayment(body)) throw new ApiError('Los datos de la devolución no son válidos.');
+    const { data, error } = await db.rpc('repay_receivable', { p_id: body.loanId, p_payment_amount: body.amount, p_payment_date: body.date, p_destination_account_id: body.destinationAccountId });
     if (error) throw new ApiError(error.message, 400);
     return Response.json({ balance: data });
   } catch (error) { return jsonError(error); }

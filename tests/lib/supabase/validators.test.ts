@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isAccountList, isBudgetState, isExpenseList, isFinancialRecords, isScenarios } from '@/lib/supabase/server';
+import { isAccountList, isBudgetState, isDebtPayment, isExpenseList, isFinancialRecords, isReceivableRepayment, isReceivableSourceChange, isScenarios } from '@/lib/supabase/server';
 import { DEFAULT_STATE } from '@/lib/default-state';
 
 describe('isBudgetState', () => {
@@ -117,5 +117,53 @@ describe('isFinancialRecords', () => {
   it('rechaza claves de mes inválidas y saldos iniciales negativos', () => {
     expect(isFinancialRecords({ ...records, periods: { '2026-13': { openingBalance: 0, closed: false } } })).toBe(false);
     expect(isFinancialRecords({ ...records, periods: { '2026-11': { openingBalance: -1, closed: false } } })).toBe(false);
+  });
+});
+
+describe('isDebtPayment', () => {
+  const payment = { accountId: 'debt-1', amount: 50000, date: '2026-11-29', sourceAccountId: 'cash-1' };
+
+  it('acepta un abono con o sin cuenta de origen', () => {
+    expect(isDebtPayment(payment)).toBe(true);
+    expect(isDebtPayment({ ...payment, sourceAccountId: null })).toBe(true);
+  });
+
+  it('rechaza que la deuda se pague desde sí misma', () => {
+    expect(isDebtPayment({ ...payment, sourceAccountId: 'debt-1' })).toBe(false);
+  });
+
+  it('rechaza montos no positivos, fechas inválidas y cuentas vacías', () => {
+    expect(isDebtPayment({ ...payment, amount: 0 })).toBe(false);
+    expect(isDebtPayment({ ...payment, date: '2026/11/29' })).toBe(false);
+    expect(isDebtPayment({ ...payment, sourceAccountId: '' })).toBe(false);
+    expect(isDebtPayment({ ...payment, sourceAccountId: undefined })).toBe(false);
+  });
+});
+
+describe('isReceivableRepayment', () => {
+  const repayment = { loanId: 'loan-1', amount: 20000, date: '2026-11-29', destinationAccountId: 'cash-1' };
+
+  it('acepta una devolución con o sin cuenta de destino', () => {
+    expect(isReceivableRepayment(repayment)).toBe(true);
+    expect(isReceivableRepayment({ ...repayment, destinationAccountId: null })).toBe(true);
+  });
+
+  it('rechaza datos incompletos o inválidos', () => {
+    expect(isReceivableRepayment({ ...repayment, loanId: '' })).toBe(false);
+    expect(isReceivableRepayment({ ...repayment, amount: 10.5 })).toBe(false);
+    expect(isReceivableRepayment({ ...repayment, destinationAccountId: undefined })).toBe(false);
+  });
+});
+
+describe('isReceivableSourceChange', () => {
+  it('acepta una cuenta nueva o quitar la cuenta', () => {
+    expect(isReceivableSourceChange({ loanId: 'loan-1', sourceAccountId: 'cash-1' })).toBe(true);
+    expect(isReceivableSourceChange({ loanId: 'loan-1', sourceAccountId: null })).toBe(true);
+  });
+
+  it('rechaza préstamos o cuentas inválidos', () => {
+    expect(isReceivableSourceChange({ loanId: 'loan-1' })).toBe(false);
+    expect(isReceivableSourceChange({ loanId: 1, sourceAccountId: null })).toBe(false);
+    expect(isReceivableSourceChange(null)).toBe(false);
   });
 });

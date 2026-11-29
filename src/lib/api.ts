@@ -13,10 +13,11 @@ export async function loadWorkspace(token: string) {
 
 export const saveBudget = (token: string, state: BudgetState) => apiRequest('/api/budget', token, 'PUT', state);
 export const saveAccounts = (token: string, accounts: BankAccount[]) => apiRequest('/api/accounts', token, 'PUT', { accounts });
-export const registerDebtPayment = (token: string, payment: { accountId: string; amount: number; date: string }) => apiRequest<{ balance: number }>('/api/debt-payments', token, 'POST', payment);
+export const registerDebtPayment = (token: string, payment: { accountId: string; amount: number; date: string; sourceAccountId: string | null }) => apiRequest<{ balance: number; sourceBalance: number | null }>('/api/debt-payments', token, 'POST', payment);
 export const saveExpenses = (token: string, expenses: ExpenseEntry[]) => apiRequest('/api/expenses', token, 'PUT', { expenses });
 export const saveScenarios = (token: string, scenarios: Scenario[]) => apiRequest('/api/scenarios', token, 'PUT', { scenarios });
 export const saveFinancialRecords = (token: string, records: { incomes: IncomeEntry[]; periods: MonthlyRecords }) => apiRequest('/api/financial-records', token, 'PUT', records);
 export const createReceivable = (token: string, loan: Omit<LoanReceivable, 'repayments'>) => apiRequest<{ balance: number | null }>('/api/receivables', token, 'POST', loan);
-export const repayReceivable = (token: string, loanId: string, amount: number, date: string) => apiRequest<{ balance: number | null }>('/api/receivables', token, 'PATCH', { loanId, amount, date });
+export const repayReceivable = (token: string, loanId: string, amount: number, date: string, destinationAccountId: string | null) => apiRequest<{ balance: number | null }>('/api/receivables', token, 'PATCH', { loanId, amount, date, destinationAccountId });
+export const updateReceivableSource = (token: string, loanId: string, sourceAccountId: string | null) => apiRequest<{ accounts: { id: string; balance: number }[] }>('/api/receivables/source', token, 'PUT', { loanId, sourceAccountId });
 export const deleteReceivable = (token: string, loanId: string) => apiRequest('/api/receivables', token, 'DELETE', { loanId });

@@ -6,6 +6,6 @@ export type ExpenseEntry = { id: string; date: string; amount: number; concept: 
 export type AccountType = 'liquidez' | 'activo_no_liquido' | 'pasivo' | 'terceros';
 export type BankAccount = { id: string; name: string; balance: number; account_type: AccountType };
 export type IncomeEntry = { id: string; date: string; amount: number; concept: string; kind: 'ordinary' | 'extraordinary'; destination: string };
-export type LoanReceivable = { id: string; person: string; concept: string; amount: number; repayments: { date: string; amount: number }[]; date: string; dueDate: string; sourceAccountId?: string | null };
+export type LoanReceivable = { id: string; person: string; concept: string; amount: number; repayments: { date: string; amount: number; accountId?: string | null }[]; date: string; dueDate: string; sourceAccountId?: string | null };
 export type MonthlyRecord = { openingBalance: number; closed: boolean };
 export type MonthlyRecords = Record<string, MonthlyRecord>;

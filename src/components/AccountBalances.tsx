@@ -5,7 +5,7 @@ import type { AccountType, BankAccount } from '@/types/budget';
 import { formatCOP, formatNumber, parseAmount } from '@/lib/budget';
 import styles from './AccountBalances.module.scss';
 
-type Props = { accounts: BankAccount[]; onChange: (accounts: BankAccount[]) => void; onPayDebt: (id: string, amount: number, date: string, recordExpense: boolean) => Promise<void> };
+type Props = { accounts: BankAccount[]; onChange: (accounts: BankAccount[]) => void; onPayDebt: (id: string, amount: number, date: string, recordExpense: boolean, sourceAccountId: string | null) => Promise<void> };
 const types: { value: AccountType; label: string; badge: string }[] = [
   { value: 'liquidez', label: 'Liquidez disponible', badge: styles.liquidity },
   { value: 'activo_no_liquido', label: 'Activo no líquido / Bien', badge: styles.asset },
@@ -18,7 +18,7 @@ export default function AccountBalances({ accounts, onChange, onPayDebt }: Props
   const [name, setName] = useState('');
   const [balance, setBalance] = useState('');
   const [accountType, setAccountType] = useState<AccountType>('liquidez');
-  const [payment, setPayment] = useState<{ id: string; amount: string; date: string; expense: boolean } | null>(null);
+  const [payment, setPayment] = useState<{ id: string; amount: string; date: string; expense: boolean; sourceId: string } | null>(null);
   const [error, setError] = useState('');
   const totals = useMemo(() => accounts.reduce((sum, account) => {
     if (account.account_type === 'liquidez') sum.liquidity += account.balance;
@@ -41,7 +41,10 @@ export default function AccountBalances({ accounts, onChange, onPayDebt }: Props
     event.preventDefault();
     if (!payment) return;
     setError('');
-    try { await onPayDebt(payment.id, parseAmount(payment.amount), payment.date, payment.expense); setPayment(null); }
+    const value = parseAmount(payment.amount);
+    const source = accounts.find(account => account.id === payment.sourceId);
+    if (source && value > source.balance) { setError(`La cuenta ${source.name} solo tiene ${formatCOP(source.balance)}.`); return; }
+    try { await onPayDebt(payment.id, value, payment.date, payment.expense, payment.sourceId || null); setPayment(null); }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'No se pudo registrar el abono.'); }
   };
 
@@ -70,7 +73,7 @@ export default function AccountBalances({ accounts, onChange, onPayDebt }: Props
           return <div className={styles.row} key={account.id}>
             <div className={styles.accountName}><span aria-hidden="true">$</span><b>{account.name}</b><select aria-label={`Tipo de cuenta de ${account.name}`} className={`${styles.typeSelect} ${type.badge}`} value={account.account_type} onChange={event => updateType(account.id, event.target.value as AccountType)}>{types.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></div>
             <label className={styles.amount}><span>$</span><input aria-label={`Saldo de ${account.name}`} inputMode="numeric" value={formatNumber(account.balance)} onChange={event => updateBalance(account.id, event.target.value)} /></label>
-            {account.account_type === 'pasivo' && account.balance > 0 && <button className={styles.pay} onClick={() => { setError(''); setPayment({ id: account.id, amount: '', date: today(), expense: true }); }}>Registrar abono</button>}
+            {account.account_type === 'pasivo' && account.balance > 0 && <button className={styles.pay} onClick={() => { setError(''); setPayment({ id: account.id, amount: '', date: today(), expense: true, sourceId: accounts.find(item => item.account_type === 'liquidez')?.id ?? '' }); }}>Registrar abono</button>}
             <button className={styles.delete} aria-label={`Eliminar cuenta ${account.name}`} onClick={() => onChange(accounts.filter(row => row.id !== account.id))}>Eliminar</button>
           </div>;
         })}</div> : <div className={styles.empty}>Todavía no hay cuentas. Agrega una para empezar a calcular tu patrimonio.</div>}
@@ -80,6 +83,11 @@ export default function AccountBalances({ accounts, onChange, onPayDebt }: Props
     {payment && <div className={styles.modalBackdrop}><form className={styles.paymentForm} onSubmit={submitPayment}>
       <h3>Registrar abono</h3><p>Deuda: {accounts.find(account => account.id === payment.id)?.name}</p>
       <label htmlFor="payment-amount">Monto del abono (COP)</label><div className={styles.amount}><span>$</span><input id="payment-amount" required inputMode="numeric" value={payment.amount} onChange={event => setPayment({ ...payment, amount: formatNumber(parseAmount(event.target.value)) === '0' ? '' : formatNumber(parseAmount(event.target.value)) })} /></div>
+      <label htmlFor="payment-source">Cuenta de donde sale el dinero</label>
+      <select id="payment-source" value={payment.sourceId} onChange={event => setPayment({ ...payment, sourceId: event.target.value })}>
+        <option value="">Sin cuenta (no descontar de ninguna)</option>
+        {accounts.filter(account => account.account_type !== 'pasivo').map(account => <option key={account.id} value={account.id}>{account.name} · {formatCOP(account.balance)}</option>)}
+      </select>
       <label htmlFor="payment-date">Fecha</label><input id="payment-date" type="date" required value={payment.date} onChange={event => setPayment({ ...payment, date: event.target.value })} />
       <label className={styles.checkbox}><input type="checkbox" checked={payment.expense} onChange={event => setPayment({ ...payment, expense: event.target.checked })} /> Registrar también como gasto en el flujo de caja</label>
       {error && <p className={styles.error}>{error}</p>}

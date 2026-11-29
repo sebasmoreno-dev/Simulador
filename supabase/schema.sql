@@ -31,6 +31,12 @@ create table if not exists public.debt_payments (
   foreign key (user_id, account_id) references public.bank_accounts(user_id, id) on delete cascade
 );
 create index if not exists debt_payments_user_account_date_idx on public.debt_payments(user_id, account_id, payment_date desc);
+-- Cuenta de donde salió el dinero del abono (opcional; se conserva el abono si la cuenta se elimina).
+alter table public.debt_payments add column if not exists source_account_id text;
+alter table public.debt_payments drop constraint if exists debt_payments_source_account_fk;
+alter table public.debt_payments add constraint debt_payments_source_account_fk foreign key (user_id, source_account_id)
+  references public.bank_accounts(user_id, id) on delete set null (source_account_id);
+create index if not exists debt_payments_source_account_idx on public.debt_payments(user_id, source_account_id) where source_account_id is not null;
 
 create table if not exists public.expenses (
   id text not null,
@@ -131,21 +137,34 @@ begin
 end;
 $$;
 
-create or replace function public.register_debt_payment(account_id text, payment_amount bigint, payment_date date)
-returns bigint language plpgsql set search_path = '' as $$
+-- Firmas anteriores: se eliminan para que no queden sobrecargas sin movimiento de cuentas.
+drop function if exists public.register_debt_payment(text, bigint, date);
+drop function if exists public.repay_receivable(text, bigint, date);
+
+-- Abono a una deuda: baja el pasivo y, si se indica, descuenta el dinero de la cuenta de origen.
+create or replace function public.register_debt_payment(p_account_id text, p_amount bigint, p_date date, p_source_account_id text)
+returns jsonb language plpgsql set search_path = '' as $$
 declare
   remaining bigint;
+  source_balance bigint := null;
 begin
   if auth.uid() is null then raise exception 'Authentication required'; end if;
-  if payment_amount is null or payment_amount <= 0 then raise exception 'Payment amount must be positive'; end if;
+  if p_amount is null or p_amount <= 0 then raise exception 'Payment amount must be positive'; end if;
   select balance into remaining from public.bank_accounts
-    where user_id = auth.uid() and id = account_id and account_type = 'pasivo' for update;
+    where user_id = auth.uid() and id = p_account_id and account_type = 'pasivo' for update;
   if not found then raise exception 'Debt account not found'; end if;
-  if payment_amount > remaining then raise exception 'Payment exceeds outstanding debt'; end if;
-  update public.bank_accounts set balance = balance - payment_amount where user_id = auth.uid() and id = account_id;
-  insert into public.debt_payments (user_id, account_id, payment_date, amount)
-    values (auth.uid(), account_id, payment_date, payment_amount);
-  return remaining - payment_amount;
+  if p_amount > remaining then raise exception 'Payment exceeds outstanding debt'; end if;
+  if p_source_account_id is not null then
+    update public.bank_accounts set balance = balance - p_amount
+      where user_id = auth.uid() and id = p_source_account_id and id <> p_account_id
+        and account_type <> 'pasivo' and balance >= p_amount
+      returning balance into source_balance;
+    if not found then raise exception 'Source account not found or insufficient balance'; end if;
+  end if;
+  update public.bank_accounts set balance = balance - p_amount where user_id = auth.uid() and id = p_account_id;
+  insert into public.debt_payments (user_id, account_id, payment_date, amount, source_account_id)
+    values (auth.uid(), p_account_id, p_date, p_amount, p_source_account_id);
+  return pg_catalog.jsonb_build_object('debtBalance', remaining - p_amount, 'sourceBalance', source_balance);
 end;
 $$;
 
@@ -158,9 +177,9 @@ begin
   if p_amount is null or p_amount <= 0 then raise exception 'Loan amount must be positive'; end if;
   if p_source_account_id is not null then
     update public.bank_accounts set balance = balance - p_amount
-      where user_id = auth.uid() and id = p_source_account_id and balance >= p_amount;
+      where user_id = auth.uid() and id = p_source_account_id and account_type <> 'pasivo' and balance >= p_amount
+      returning balance into new_balance;
     if not found then raise exception 'Source account not found or insufficient balance'; end if;
-    select balance into new_balance from public.bank_accounts where user_id = auth.uid() and id = p_source_account_id;
   end if;
   insert into public.receivables (id, user_id, person, concept, amount, date, due_date, source_account_id)
     values (p_id, auth.uid(), p_person, coalesce(p_concept, ''), p_amount, p_date, p_due_date, p_source_account_id);
@@ -168,7 +187,8 @@ begin
 end;
 $$;
 
-create or replace function public.repay_receivable(p_id text, p_payment_amount bigint, p_payment_date date)
+-- Devolución de un préstamo: el dinero entra a la cuenta elegida (o a ninguna si es null).
+create or replace function public.repay_receivable(p_id text, p_payment_amount bigint, p_payment_date date, p_destination_account_id text)
 returns bigint language plpgsql set search_path = '' as $$
 declare
   loan public.receivables%rowtype;
@@ -181,14 +201,51 @@ begin
   if not found then raise exception 'Receivable not found'; end if;
   select coalesce(sum((r.value->>'amount')::bigint), 0) into paid from pg_catalog.jsonb_array_elements(loan.repayments) as r(value);
   if paid + p_payment_amount > loan.amount then raise exception 'Payment exceeds outstanding receivable'; end if;
-  update public.receivables set repayments = repayments || pg_catalog.jsonb_build_array(
-    pg_catalog.jsonb_build_object('date', p_payment_date, 'amount', p_payment_amount)
-  ) where user_id = auth.uid() and id = p_id;
-  if loan.source_account_id is not null then
+  if p_destination_account_id is not null then
     update public.bank_accounts set balance = balance + p_payment_amount
-      where user_id = auth.uid() and id = loan.source_account_id returning balance into new_balance;
+      where user_id = auth.uid() and id = p_destination_account_id and account_type <> 'pasivo'
+      returning balance into new_balance;
+    if not found then raise exception 'Destination account not found'; end if;
   end if;
+  update public.receivables set repayments = repayments || pg_catalog.jsonb_build_array(
+    pg_catalog.jsonb_build_object('date', p_payment_date, 'amount', p_payment_amount, 'accountId', p_destination_account_id)
+  ) where user_id = auth.uid() and id = p_id;
   return new_balance;
+end;
+$$;
+
+-- Cambia la cuenta de origen: el saldo pendiente vuelve a la cuenta anterior y sale de la nueva.
+-- Las devoluciones ya registradas no se modifican. Devuelve [{id, balance}] de las cuentas afectadas.
+create or replace function public.update_receivable_source(p_id text, p_source_account_id text)
+returns jsonb language plpgsql set search_path = '' as $$
+declare
+  loan public.receivables%rowtype;
+  pending bigint;
+  changed jsonb := '[]'::jsonb;
+  new_balance bigint;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  select * into loan from public.receivables where user_id = auth.uid() and id = p_id for update;
+  if not found then raise exception 'Receivable not found'; end if;
+  if loan.source_account_id is not distinct from p_source_account_id then return changed; end if;
+  select loan.amount - coalesce(sum((r.value->>'amount')::bigint), 0) into pending
+    from pg_catalog.jsonb_array_elements(loan.repayments) as r(value);
+  if loan.source_account_id is not null and pending > 0 then
+    update public.bank_accounts set balance = balance + pending
+      where user_id = auth.uid() and id = loan.source_account_id returning balance into new_balance;
+    if found then
+      changed := changed || pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object('id', loan.source_account_id, 'balance', new_balance));
+    end if;
+  end if;
+  if p_source_account_id is not null then
+    update public.bank_accounts set balance = balance - pending
+      where user_id = auth.uid() and id = p_source_account_id and account_type <> 'pasivo' and balance >= pending
+      returning balance into new_balance;
+    if not found then raise exception 'Source account not found or insufficient balance'; end if;
+    changed := changed || pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object('id', p_source_account_id, 'balance', new_balance));
+  end if;
+  update public.receivables set source_account_id = p_source_account_id where user_id = auth.uid() and id = p_id;
+  return changed;
 end;
 $$;
 
@@ -223,13 +280,15 @@ $$;
 
 revoke all on function public.replace_bank_accounts(jsonb) from public, anon;
 revoke all on function public.replace_expenses(jsonb) from public, anon;
-revoke all on function public.register_debt_payment(text, bigint, date) from public, anon;
+revoke all on function public.register_debt_payment(text, bigint, date, text) from public, anon;
 revoke all on function public.create_receivable(text, text, text, bigint, date, date, text) from public, anon;
-revoke all on function public.repay_receivable(text, bigint, date) from public, anon;
+revoke all on function public.repay_receivable(text, bigint, date, text) from public, anon;
+revoke all on function public.update_receivable_source(text, text) from public, anon;
 revoke all on function public.delete_receivable(text) from public, anon;
 grant execute on function public.replace_bank_accounts(jsonb) to authenticated;
 grant execute on function public.replace_expenses(jsonb) to authenticated;
-grant execute on function public.register_debt_payment(text, bigint, date) to authenticated;
+grant execute on function public.register_debt_payment(text, bigint, date, text) to authenticated;
 grant execute on function public.create_receivable(text, text, text, bigint, date, date, text) to authenticated;
-grant execute on function public.repay_receivable(text, bigint, date) to authenticated;
+grant execute on function public.repay_receivable(text, bigint, date, text) to authenticated;
+grant execute on function public.update_receivable_source(text, text) to authenticated;
 grant execute on function public.delete_receivable(text) to authenticated;

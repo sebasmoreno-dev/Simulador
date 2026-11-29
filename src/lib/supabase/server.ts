@@ -79,6 +79,35 @@ export function isFinancialRecords(value: unknown): value is { incomes: unknown[
     && Object.entries(body.periods).every(([key, period]) => /^\d{4}-(0[1-9]|1[0-2])$/.test(key) && isMonthlyRecord(period));
 }
 
+// Una cuenta opcional se envía como id (texto no vacío) o null.
+const isOptionalAccountId = (value: unknown): value is string | null => value === null || (typeof value === 'string' && value.length > 0);
+const isPositiveAmount = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
+
+export function isDebtPayment(value: unknown): value is { accountId: string; amount: number; date: string; sourceAccountId: string | null } {
+  if (!value || typeof value !== 'object') return false;
+  const body = value as { accountId?: unknown; amount?: unknown; date?: unknown; sourceAccountId?: unknown };
+  return typeof body.accountId === 'string' && body.accountId.length > 0
+    && isPositiveAmount(body.amount)
+    && isIsoDate(body.date)
+    && isOptionalAccountId(body.sourceAccountId)
+    && body.sourceAccountId !== body.accountId;
+}
+
+export function isReceivableRepayment(value: unknown): value is { loanId: string; amount: number; date: string; destinationAccountId: string | null } {
+  if (!value || typeof value !== 'object') return false;
+  const body = value as { loanId?: unknown; amount?: unknown; date?: unknown; destinationAccountId?: unknown };
+  return typeof body.loanId === 'string' && body.loanId.length > 0
+    && isPositiveAmount(body.amount)
+    && isIsoDate(body.date)
+    && isOptionalAccountId(body.destinationAccountId);
+}
+
+export function isReceivableSourceChange(value: unknown): value is { loanId: string; sourceAccountId: string | null } {
+  if (!value || typeof value !== 'object') return false;
+  const body = value as { loanId?: unknown; sourceAccountId?: unknown };
+  return typeof body.loanId === 'string' && body.loanId.length > 0 && isOptionalAccountId(body.sourceAccountId);
+}
+
 export function isScenarios(value: unknown): value is unknown[] {
   return Array.isArray(value) && value.length === 3 && value.every(row => row === null || (row && typeof row === 'object' && typeof (row as { name?: unknown }).name === 'string' && ((row as { name: string }).name.length <= 28) && typeof (row as { savedAt?: unknown }).savedAt === 'string' && isBudgetState((row as { state?: unknown }).state)));
 }
