@@ -1,18 +1,19 @@
 'use client';
 import { useMemo, useState } from 'react';
-import type { ExpenseEntry, IncomeEntry, LoanReceivable, MonthlyRecords } from '@/types/budget';
+import type { BankAccount, ExpenseEntry, IncomeEntry, LoanReceivable, MonthlyRecords } from '@/types/budget';
 import { formatCOP, formatNumber, parseAmount } from '@/lib/budget';
 import styles from './FinancialRecords.module.scss';
 
-type Props = { incomes: IncomeEntry[]; loans: LoanReceivable[]; expenses: ExpenseEntry[]; periods: MonthlyRecords; onIncomes: (rows: IncomeEntry[]) => void; onPeriods: (rows: MonthlyRecords) => void };
+type Props = { incomes: IncomeEntry[]; loans: LoanReceivable[]; accounts: BankAccount[]; expenses: ExpenseEntry[]; periods: MonthlyRecords; onIncomes: (rows: IncomeEntry[]) => void; onPeriods: (rows: MonthlyRecords) => void };
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 const nextMonth = (m: string) => { const d = new Date(`${m}-01T12:00:00`); d.setMonth(d.getMonth()+1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; };
-export default function IncomeRegister({ incomes, loans, expenses, periods, onIncomes, onPeriods }: Props) {
+export default function IncomeRegister({ incomes, loans, accounts, expenses, periods, onIncomes, onPeriods }: Props) {
   const [month, setMonth] = useState(today().slice(0,7)); const [date,setDate]=useState(today()); const [amount,setAmount]=useState(''); const [concept,setConcept]=useState(''); const [kind,setKind]=useState<IncomeEntry['kind']>('extraordinary'); const [destination,setDestination]=useState('');
   const monthlyIncome = useMemo(()=>incomes.filter(x=>x.date.startsWith(month)),[incomes,month]);
   const expenseTotal=expenses.filter(x=>x.date.startsWith(month)).reduce((s,x)=>s+x.amount,0);
-  const repaymentTotal=loans.flatMap(x=>x.repayments).filter(x=>x.date.startsWith(month)).reduce((s,x)=>s+x.amount,0);
-  const loanedTotal=loans.filter(x=>x.date.startsWith(month)).reduce((s,x)=>s+x.amount,0);
+  const ownLiquidityLoan = (loan: LoanReceivable) => Boolean(loan.sourceAccountId && accounts.some(account => account.id === loan.sourceAccountId && account.account_type === 'liquidez'));
+  const repaymentTotal=loans.filter(ownLiquidityLoan).flatMap(x=>x.repayments).filter(x=>x.date.startsWith(month)).reduce((s,x)=>s+x.amount,0);
+  const loanedTotal=loans.filter(x=>ownLiquidityLoan(x)&&x.date.startsWith(month)).reduce((s,x)=>s+x.amount,0);
   const opening=periods[month]?.openingBalance ?? 0;
   const cash=opening+monthlyIncome.reduce((s,x)=>s+x.amount,0)+repaymentTotal-expenseTotal-loanedTotal;
   const add=(e:React.FormEvent)=>{e.preventDefault();const value=parseAmount(amount);if(!value||!concept.trim())return;onIncomes([...incomes,{id:`income_${Date.now()}`,date,amount:value,concept:concept.trim(),kind,destination:destination.trim()}]);setAmount('');setConcept('');setDestination('');};

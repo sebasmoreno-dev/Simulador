@@ -43,12 +43,40 @@ export function isBudgetState(value: unknown): value is { income: number; catego
   });
 }
 
-export function isAccountList(value: unknown): value is Array<{ id: string; name: string; balance: number }> {
-  return Array.isArray(value) && value.every(row => row && typeof row.id === 'string' && typeof row.name === 'string' && row.name.trim().length > 0 && row.name.length <= 40 && Number.isSafeInteger(row.balance) && row.balance >= 0);
+export function isAccountList(value: unknown): value is Array<{ id: string; name: string; balance: number; account_type: 'liquidez' | 'activo_no_liquido' | 'pasivo' | 'terceros' }> {
+  return Array.isArray(value) && value.every(row => row && typeof row.id === 'string' && typeof row.name === 'string' && row.name.trim().length > 0 && row.name.length <= 40 && Number.isSafeInteger(row.balance) && row.balance >= 0 && ['liquidez', 'activo_no_liquido', 'pasivo', 'terceros'].includes(row.account_type));
 }
 
 export function isExpenseList(value: unknown): value is Array<{ id: string; date: string; amount: number; concept: string; categoryId: string; itemId: string }> {
   return Array.isArray(value) && value.every(row => row && typeof row.id === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.date) && Number.isSafeInteger(row.amount) && row.amount > 0 && typeof row.concept === 'string' && row.concept.trim().length > 0 && row.concept.length <= 100 && typeof row.categoryId === 'string' && typeof row.itemId === 'string');
+}
+
+const isIsoDate = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+
+function isIncomeEntry(value: unknown) {
+  if (!value || typeof value !== 'object') return false;
+  const row = value as { id?: unknown; date?: unknown; amount?: unknown; concept?: unknown; kind?: unknown; destination?: unknown };
+  return typeof row.id === 'string'
+    && isIsoDate(row.date)
+    && Number.isSafeInteger(row.amount) && Number(row.amount) > 0
+    && typeof row.concept === 'string' && row.concept.trim().length > 0 && row.concept.length <= 100
+    && (row.kind === 'ordinary' || row.kind === 'extraordinary')
+    && typeof row.destination === 'string' && row.destination.length <= 100;
+}
+
+function isMonthlyRecord(value: unknown) {
+  if (!value || typeof value !== 'object') return false;
+  const row = value as { openingBalance?: unknown; closed?: unknown };
+  return Number.isSafeInteger(row.openingBalance) && Number(row.openingBalance) >= 0 && typeof row.closed === 'boolean';
+}
+
+// Ingresos (máximo 5000) y períodos mensuales indexados por 'YYYY-MM'.
+export function isFinancialRecords(value: unknown): value is { incomes: unknown[]; periods: Record<string, unknown> } {
+  if (!value || typeof value !== 'object') return false;
+  const body = value as { incomes?: unknown; periods?: unknown };
+  return Array.isArray(body.incomes) && body.incomes.length <= 5000 && body.incomes.every(isIncomeEntry)
+    && !!body.periods && typeof body.periods === 'object' && !Array.isArray(body.periods)
+    && Object.entries(body.periods).every(([key, period]) => /^\d{4}-(0[1-9]|1[0-2])$/.test(key) && isMonthlyRecord(period));
 }
 
 export function isScenarios(value: unknown): value is unknown[] {

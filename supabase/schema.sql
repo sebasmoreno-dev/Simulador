@@ -12,10 +12,25 @@ create table if not exists public.bank_accounts (
   user_id uuid not null references auth.users(id) on delete cascade,
   name text not null check (char_length(name) between 1 and 40),
   balance bigint not null check (balance >= 0),
+  account_type text not null default 'liquidez' check (account_type in ('liquidez', 'activo_no_liquido', 'pasivo', 'terceros')),
   created_at timestamptz not null default now(),
   primary key (user_id, id)
 );
+alter table public.bank_accounts add column if not exists account_type text not null default 'liquidez';
+alter table public.bank_accounts drop constraint if exists bank_accounts_account_type_check;
+alter table public.bank_accounts add constraint bank_accounts_account_type_check check (account_type in ('liquidez', 'activo_no_liquido', 'pasivo', 'terceros'));
 create index if not exists bank_accounts_user_id_idx on public.bank_accounts(user_id);
+
+create table if not exists public.debt_payments (
+  id bigint generated always as identity primary key,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  account_id text not null,
+  payment_date date not null,
+  amount bigint not null check (amount > 0),
+  created_at timestamptz not null default now(),
+  foreign key (user_id, account_id) references public.bank_accounts(user_id, id) on delete cascade
+);
+create index if not exists debt_payments_user_account_date_idx on public.debt_payments(user_id, account_id, payment_date desc);
 
 create table if not exists public.expenses (
   id text not null,
@@ -45,26 +60,61 @@ create table if not exists public.financial_records (
   updated_at timestamptz not null default now()
 );
 
+create table if not exists public.receivables (
+  id text not null,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  person text not null check (char_length(person) between 1 and 80),
+  concept text not null default '',
+  amount bigint not null check (amount > 0),
+  repayments jsonb not null default '[]'::jsonb check (jsonb_typeof(repayments) = 'array'),
+  date date not null,
+  due_date date not null,
+  source_account_id text,
+  created_at timestamptz not null default now(),
+  primary key (user_id, id),
+  constraint receivables_source_account_fk foreign key (user_id, source_account_id)
+    references public.bank_accounts(user_id, id) on delete set null (source_account_id)
+);
+create index if not exists receivables_user_due_date_idx on public.receivables(user_id, due_date);
+create index if not exists receivables_source_account_idx on public.receivables(user_id, source_account_id) where source_account_id is not null;
+
+-- Migrate existing JSON loans once; old records have no linked source account.
+insert into public.receivables (id, user_id, person, concept, amount, repayments, date, due_date)
+select loan->>'id', fr.user_id, loan->>'person', coalesce(loan->>'concept', ''), (loan->>'amount')::bigint,
+       coalesce(loan->'repayments', '[]'::jsonb), (loan->>'date')::date, (loan->>'dueDate')::date
+from public.financial_records fr
+cross join lateral pg_catalog.jsonb_array_elements(fr.loans) as rows(loan)
+where pg_catalog.jsonb_typeof(fr.loans) = 'array'
+on conflict (user_id, id) do nothing;
+update public.financial_records set loans = '[]'::jsonb where loans <> '[]'::jsonb;
+
 alter table public.budgets enable row level security;
 alter table public.bank_accounts enable row level security;
+alter table public.debt_payments enable row level security;
 alter table public.expenses enable row level security;
 alter table public.scenarios enable row level security;
 alter table public.financial_records enable row level security;
+alter table public.receivables enable row level security;
 
 drop policy if exists "Users manage own budget" on public.budgets;
 create policy "Users manage own budget" on public.budgets for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 drop policy if exists "Users manage own accounts" on public.bank_accounts;
 create policy "Users manage own accounts" on public.bank_accounts for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+drop policy if exists "Users manage own debt payments" on public.debt_payments;
+create policy "Users manage own debt payments" on public.debt_payments for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 drop policy if exists "Users manage own expenses" on public.expenses;
 create policy "Users manage own expenses" on public.expenses for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 drop policy if exists "Users manage own scenarios" on public.scenarios;
 create policy "Users manage own scenarios" on public.scenarios for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 drop policy if exists "Users manage own financial records" on public.financial_records;
 create policy "Users manage own financial records" on public.financial_records for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+drop policy if exists "Users manage own receivables" on public.receivables;
+create policy "Users manage own receivables" on public.receivables for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 
 grant usage on schema public to authenticated;
-revoke all on public.budgets, public.bank_accounts, public.expenses, public.scenarios, public.financial_records from anon, authenticated;
-grant select, insert, update, delete on public.budgets, public.bank_accounts, public.expenses, public.scenarios, public.financial_records to authenticated;
+revoke all on public.budgets, public.bank_accounts, public.debt_payments, public.expenses, public.scenarios, public.financial_records, public.receivables from anon, authenticated;
+grant select, insert, update, delete on public.budgets, public.bank_accounts, public.debt_payments, public.expenses, public.scenarios, public.financial_records, public.receivables to authenticated;
+grant usage, select on sequence public.debt_payments_id_seq to authenticated;
 
 -- Transactional replacements: if an insert fails, the previous list is preserved.
 create or replace function public.replace_bank_accounts(items jsonb)
@@ -72,10 +122,90 @@ returns void language plpgsql set search_path = '' as $$
 begin
   if auth.uid() is null then raise exception 'Authentication required'; end if;
   if pg_catalog.jsonb_typeof(items) <> 'array' then raise exception 'Expected account array'; end if;
-  delete from public.bank_accounts where user_id = auth.uid();
-  insert into public.bank_accounts (id, user_id, name, balance)
-    select x.id, auth.uid(), x.name, x.balance
-    from pg_catalog.jsonb_to_recordset(items) as x(id text, name text, balance bigint);
+  insert into public.bank_accounts (id, user_id, name, balance, account_type)
+    select x.id, auth.uid(), x.name, x.balance, coalesce(x.account_type, 'liquidez')
+    from pg_catalog.jsonb_to_recordset(items) as x(id text, name text, balance bigint, account_type text)
+    on conflict (user_id, id) do update set name = excluded.name, balance = excluded.balance, account_type = excluded.account_type;
+  delete from public.bank_accounts a where a.user_id = auth.uid()
+    and not exists (select 1 from pg_catalog.jsonb_to_recordset(items) as x(id text) where x.id = a.id);
+end;
+$$;
+
+create or replace function public.register_debt_payment(account_id text, payment_amount bigint, payment_date date)
+returns bigint language plpgsql set search_path = '' as $$
+declare
+  remaining bigint;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  if payment_amount is null or payment_amount <= 0 then raise exception 'Payment amount must be positive'; end if;
+  select balance into remaining from public.bank_accounts
+    where user_id = auth.uid() and id = account_id and account_type = 'pasivo' for update;
+  if not found then raise exception 'Debt account not found'; end if;
+  if payment_amount > remaining then raise exception 'Payment exceeds outstanding debt'; end if;
+  update public.bank_accounts set balance = balance - payment_amount where user_id = auth.uid() and id = account_id;
+  insert into public.debt_payments (user_id, account_id, payment_date, amount)
+    values (auth.uid(), account_id, payment_date, payment_amount);
+  return remaining - payment_amount;
+end;
+$$;
+
+create or replace function public.create_receivable(p_id text, p_person text, p_concept text, p_amount bigint, p_date date, p_due_date date, p_source_account_id text)
+returns bigint language plpgsql set search_path = '' as $$
+declare
+  new_balance bigint := null;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  if p_amount is null or p_amount <= 0 then raise exception 'Loan amount must be positive'; end if;
+  if p_source_account_id is not null then
+    update public.bank_accounts set balance = balance - p_amount
+      where user_id = auth.uid() and id = p_source_account_id and balance >= p_amount;
+    if not found then raise exception 'Source account not found or insufficient balance'; end if;
+    select balance into new_balance from public.bank_accounts where user_id = auth.uid() and id = p_source_account_id;
+  end if;
+  insert into public.receivables (id, user_id, person, concept, amount, date, due_date, source_account_id)
+    values (p_id, auth.uid(), p_person, coalesce(p_concept, ''), p_amount, p_date, p_due_date, p_source_account_id);
+  return new_balance;
+end;
+$$;
+
+create or replace function public.repay_receivable(p_id text, p_payment_amount bigint, p_payment_date date)
+returns bigint language plpgsql set search_path = '' as $$
+declare
+  loan public.receivables%rowtype;
+  paid bigint;
+  new_balance bigint := null;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  if p_payment_amount is null or p_payment_amount <= 0 then raise exception 'Payment amount must be positive'; end if;
+  select * into loan from public.receivables where user_id = auth.uid() and id = p_id for update;
+  if not found then raise exception 'Receivable not found'; end if;
+  select coalesce(sum((r.value->>'amount')::bigint), 0) into paid from pg_catalog.jsonb_array_elements(loan.repayments) as r(value);
+  if paid + p_payment_amount > loan.amount then raise exception 'Payment exceeds outstanding receivable'; end if;
+  update public.receivables set repayments = repayments || pg_catalog.jsonb_build_array(
+    pg_catalog.jsonb_build_object('date', p_payment_date, 'amount', p_payment_amount)
+  ) where user_id = auth.uid() and id = p_id;
+  if loan.source_account_id is not null then
+    update public.bank_accounts set balance = balance + p_payment_amount
+      where user_id = auth.uid() and id = loan.source_account_id returning balance into new_balance;
+  end if;
+  return new_balance;
+end;
+$$;
+
+create or replace function public.delete_receivable(p_id text)
+returns void language plpgsql set search_path = '' as $$
+declare
+  loan public.receivables%rowtype;
+  paid bigint;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  select * into loan from public.receivables where user_id = auth.uid() and id = p_id for update;
+  if not found then return; end if;
+  select coalesce(sum((r.value->>'amount')::bigint), 0) into paid from pg_catalog.jsonb_array_elements(loan.repayments) as r(value);
+  if loan.source_account_id is not null then
+    update public.bank_accounts set balance = balance + loan.amount - paid where user_id = auth.uid() and id = loan.source_account_id;
+  end if;
+  delete from public.receivables where user_id = auth.uid() and id = p_id;
 end;
 $$;
 
@@ -93,5 +223,13 @@ $$;
 
 revoke all on function public.replace_bank_accounts(jsonb) from public, anon;
 revoke all on function public.replace_expenses(jsonb) from public, anon;
+revoke all on function public.register_debt_payment(text, bigint, date) from public, anon;
+revoke all on function public.create_receivable(text, text, text, bigint, date, date, text) from public, anon;
+revoke all on function public.repay_receivable(text, bigint, date) from public, anon;
+revoke all on function public.delete_receivable(text) from public, anon;
 grant execute on function public.replace_bank_accounts(jsonb) to authenticated;
 grant execute on function public.replace_expenses(jsonb) to authenticated;
+grant execute on function public.register_debt_payment(text, bigint, date) to authenticated;
+grant execute on function public.create_receivable(text, text, text, bigint, date, date, text) to authenticated;
+grant execute on function public.repay_receivable(text, bigint, date) to authenticated;
+grant execute on function public.delete_receivable(text) to authenticated;
