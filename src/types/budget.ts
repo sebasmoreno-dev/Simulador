@@ -8,5 +8,6 @@ export type BankAccount = { id: string; name: string; balance: number; account_t
 export type IncomeEntry = { id: string; date: string; amount: number; concept: string; kind: 'ordinary' | 'extraordinary'; destination: string };
 export type LoanReceivable = { id: string; person: string; concept: string; amount: number; repayments: { date: string; amount: number; accountId?: string | null }[]; date: string; dueDate: string; sourceAccountId?: string | null };
 export type AccountTransfer = { id: string; date: string; amount: number; concept: string; fromAccountId: string | null; toAccountId: string | null };
+export type ExternalDeposit = { id: string; date: string; amount: number; concept: string; payer: string; accountId: string | null };
 export type MonthlyRecord = { openingBalance: number; closed: boolean };
 export type MonthlyRecords = Record<string, MonthlyRecord>;

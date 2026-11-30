@@ -112,6 +112,24 @@ create index if not exists account_transfers_user_date_idx on public.account_tra
 create index if not exists account_transfers_from_account_idx on public.account_transfers(user_id, from_account_id) where from_account_id is not null;
 create index if not exists account_transfers_to_account_idx on public.account_transfers(user_id, to_account_id) where to_account_id is not null;
 
+-- Money sent by an outside person into one of my liquidez or terceros accounts.
+-- If the account is deleted, the deposit is kept with account_id set to null.
+create table if not exists public.external_deposits (
+  id text not null,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  date date not null,
+  amount bigint not null check (amount > 0),
+  concept text not null default '' check (char_length(concept) <= 100),
+  payer text not null default '' check (char_length(payer) <= 80),
+  account_id text,
+  created_at timestamptz not null default now(),
+  primary key (user_id, id),
+  constraint external_deposits_account_fk foreign key (user_id, account_id)
+    references public.bank_accounts(user_id, id) on delete set null (account_id)
+);
+create index if not exists external_deposits_user_date_idx on public.external_deposits(user_id, date desc);
+create index if not exists external_deposits_account_idx on public.external_deposits(user_id, account_id) where account_id is not null;
+
 -- Migrate existing JSON loans once; old records have no linked source account.
 insert into public.receivables (id, user_id, person, concept, amount, repayments, date, due_date)
 select loan->>'id', fr.user_id, loan->>'person', coalesce(loan->>'concept', ''), (loan->>'amount')::bigint,
@@ -130,6 +148,7 @@ alter table public.scenarios enable row level security;
 alter table public.financial_records enable row level security;
 alter table public.receivables enable row level security;
 alter table public.account_transfers enable row level security;
+alter table public.external_deposits enable row level security;
 
 drop policy if exists "Users manage own budget" on public.budgets;
 create policy "Users manage own budget" on public.budgets for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
@@ -147,6 +166,8 @@ drop policy if exists "Users manage own receivables" on public.receivables;
 create policy "Users manage own receivables" on public.receivables for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 drop policy if exists "Users manage own account transfers" on public.account_transfers;
 create policy "Users manage own account transfers" on public.account_transfers for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+drop policy if exists "Users manage own external deposits" on public.external_deposits;
+create policy "Users manage own external deposits" on public.external_deposits for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 
 grant usage on schema public to authenticated;
 revoke all on public.budgets, public.bank_accounts, public.debt_payments, public.expenses, public.scenarios, public.financial_records, public.receivables from anon, authenticated;
@@ -154,6 +175,8 @@ grant select, insert, update, delete on public.budgets, public.bank_accounts, pu
 grant usage, select on sequence public.debt_payments_id_seq to authenticated;
 revoke all on public.account_transfers from anon, authenticated;
 grant select, insert, delete on public.account_transfers to authenticated;
+revoke all on public.external_deposits from anon, authenticated;
+grant select, insert, delete on public.external_deposits to authenticated;
 
 -- Transactional replacements: if an insert fails, the previous list is preserved.
 create or replace function public.replace_bank_accounts(items jsonb)
@@ -419,6 +442,48 @@ begin
 end;
 $$;
 
+-- Deposit from an outside person: adds the amount to a liquidez or terceros account and records it
+-- in the same transaction. Returns the account's new balance.
+create or replace function public.create_external_deposit(p_id text, p_date date, p_amount bigint, p_concept text, p_payer text, p_account_id text)
+returns bigint language plpgsql set search_path = '' as $$
+declare
+  new_balance bigint;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  if p_amount is null or p_amount <= 0 then raise exception 'Deposit amount must be positive'; end if;
+  update public.bank_accounts set balance = balance + p_amount
+    where user_id = auth.uid() and id = p_account_id and account_type in ('liquidez', 'terceros')
+    returning balance into new_balance;
+  if not found then raise exception 'Deposit account not found'; end if;
+  insert into public.external_deposits (id, user_id, date, amount, concept, payer, account_id)
+    values (p_id, auth.uid(), p_date, p_amount, coalesce(p_concept, ''), coalesce(p_payer, ''), p_account_id);
+  return new_balance;
+end;
+$$;
+
+-- Reverts a deposit: takes the amount back out of the account. Fails if the account no longer has
+-- that money. If the account was deleted, only the record is removed and null is returned.
+create or replace function public.delete_external_deposit(p_id text)
+returns bigint language plpgsql set search_path = '' as $$
+declare
+  deposit public.external_deposits%rowtype;
+  new_balance bigint := null;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  delete from public.external_deposits where user_id = auth.uid() and id = p_id returning * into deposit;
+  if not found then raise exception 'Deposit not found'; end if;
+  if deposit.account_id is not null then
+    update public.bank_accounts set balance = balance - deposit.amount
+      where user_id = auth.uid() and id = deposit.account_id and balance >= deposit.amount
+      returning balance into new_balance;
+    if not found and exists (select 1 from public.bank_accounts where user_id = auth.uid() and id = deposit.account_id) then
+      raise exception 'Deposit account has insufficient balance';
+    end if;
+  end if;
+  return new_balance;
+end;
+$$;
+
 revoke all on function public.replace_bank_accounts(jsonb) from public, anon;
 revoke all on function public.replace_expenses(jsonb) from public, anon;
 revoke all on function public.register_debt_payment(text, bigint, date, text, text) from public, anon;
@@ -430,6 +495,8 @@ revoke all on function public.create_receivable(text, text, text, bigint, date, 
 revoke all on function public.repay_receivable(text, bigint, date, text) from public, anon;
 revoke all on function public.update_receivable_source(text, text) from public, anon;
 revoke all on function public.delete_receivable(text) from public, anon;
+revoke all on function public.create_external_deposit(text, date, bigint, text, text, text) from public, anon;
+revoke all on function public.delete_external_deposit(text) from public, anon;
 grant execute on function public.replace_bank_accounts(jsonb) to authenticated;
 grant execute on function public.replace_expenses(jsonb) to authenticated;
 grant execute on function public.register_debt_payment(text, bigint, date, text, text) to authenticated;
@@ -441,3 +508,5 @@ grant execute on function public.create_receivable(text, text, text, bigint, dat
 grant execute on function public.repay_receivable(text, bigint, date, text) to authenticated;
 grant execute on function public.update_receivable_source(text, text) to authenticated;
 grant execute on function public.delete_receivable(text) to authenticated;
+grant execute on function public.create_external_deposit(text, date, bigint, text, text, text) to authenticated;
+grant execute on function public.delete_external_deposit(text) to authenticated;

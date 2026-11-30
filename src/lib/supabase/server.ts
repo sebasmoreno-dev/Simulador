@@ -107,6 +107,18 @@ export function isAccountTransferInput(value: unknown): value is { id: string; d
     && body.fromAccountId !== body.toAccountId;
 }
 
+// Deposit from an outside person. The database only accepts liquidez or terceros accounts.
+export function isExternalDepositInput(value: unknown): value is { id: string; date: string; amount: number; concept: string; payer: string; accountId: string } {
+  if (!value || typeof value !== 'object') return false;
+  const body = value as { id?: unknown; date?: unknown; amount?: unknown; concept?: unknown; payer?: unknown; accountId?: unknown };
+  return typeof body.id === 'string' && body.id.length > 0
+    && isIsoDate(body.date)
+    && isPositiveAmount(body.amount)
+    && typeof body.concept === 'string' && body.concept.length <= 100
+    && typeof body.payer === 'string' && body.payer.length <= 80
+    && typeof body.accountId === 'string' && body.accountId.length > 0;
+}
+
 // Gasto nuevo: siempre sale de una cuenta (la base de datos exige que sea de liquidez).
 export function isExpenseInput(value: unknown): value is { id: string; date: string; amount: number; concept: string; categoryId: string; itemId: string; accountId: string } {
   if (!value || typeof value !== 'object') return false;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isAccountList, isAccountTransferInput, isBudgetState, isDebtPayment, isExpenseInput, isExpenseList, isFinancialRecords, isReceivableRepayment, isReceivableSourceChange, isScenarios } from '@/lib/supabase/server';
+import { isAccountList, isAccountTransferInput, isBudgetState, isDebtPayment, isExpenseInput, isExpenseList, isExternalDepositInput, isFinancialRecords, isReceivableRepayment, isReceivableSourceChange, isScenarios } from '@/lib/supabase/server';
 import { DEFAULT_STATE } from '@/lib/default-state';
 
 describe('isBudgetState', () => {
@@ -230,5 +230,35 @@ describe('isAccountTransferInput', () => {
     expect(isAccountTransferInput({ ...transfer, concept: 'x'.repeat(101) })).toBe(false);
     expect(isAccountTransferInput({ ...transfer, concept: undefined })).toBe(false);
     expect(isAccountTransferInput(null)).toBe(false);
+  });
+});
+
+describe('isExternalDepositInput', () => {
+  const deposit = { id: 'deposit-1', date: '2026-11-30', amount: 350000, concept: 'Pago de factura', payer: 'Ana', accountId: 'bank-1' };
+
+  it('accepts a deposit with or without payer and concept', () => {
+    expect(isExternalDepositInput(deposit)).toBe(true);
+    expect(isExternalDepositInput({ ...deposit, payer: '', concept: '' })).toBe(true);
+  });
+
+  it('rejects zero, negative, or fractional amounts', () => {
+    expect(isExternalDepositInput({ ...deposit, amount: 0 })).toBe(false);
+    expect(isExternalDepositInput({ ...deposit, amount: -1 })).toBe(false);
+    expect(isExternalDepositInput({ ...deposit, amount: 1000.5 })).toBe(false);
+    expect(isExternalDepositInput({ ...deposit, amount: Number.MAX_SAFE_INTEGER + 1 })).toBe(false);
+  });
+
+  it('rejects a missing or empty account', () => {
+    expect(isExternalDepositInput({ ...deposit, accountId: '' })).toBe(false);
+    expect(isExternalDepositInput({ ...deposit, accountId: null })).toBe(false);
+  });
+
+  it('rejects invalid dates, texts that are too long, and missing fields', () => {
+    expect(isExternalDepositInput({ ...deposit, date: '30/11/2026' })).toBe(false);
+    expect(isExternalDepositInput({ ...deposit, concept: 'x'.repeat(101) })).toBe(false);
+    expect(isExternalDepositInput({ ...deposit, payer: 'x'.repeat(81) })).toBe(false);
+    expect(isExternalDepositInput({ ...deposit, payer: undefined })).toBe(false);
+    expect(isExternalDepositInput({ ...deposit, id: '' })).toBe(false);
+    expect(isExternalDepositInput(null)).toBe(false);
   });
 });

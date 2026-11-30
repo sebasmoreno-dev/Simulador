@@ -1,4 +1,4 @@
-import type { AccountTransfer, BankAccount, BudgetState, ExpenseEntry, Scenario, IncomeEntry, LoanReceivable, MonthlyRecords } from '@/types/budget';
+import type { AccountTransfer, BankAccount, BudgetState, ExpenseEntry, ExternalDeposit, Scenario, IncomeEntry, LoanReceivable, MonthlyRecords } from '@/types/budget';
 
 async function apiRequest<T>(path: string, token: string, method = 'GET', body?: unknown): Promise<T> {
   const response = await fetch(path, { method, headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), cache: 'no-store' });
@@ -8,7 +8,7 @@ async function apiRequest<T>(path: string, token: string, method = 'GET', body?:
 }
 
 export async function loadWorkspace(token: string) {
-  return apiRequest<{ budget: BudgetState | null; accounts: BankAccount[]; expenses: ExpenseEntry[]; scenarios: Scenario[]; incomes: IncomeEntry[]; loans: LoanReceivable[]; periods: MonthlyRecords; transfers: AccountTransfer[] }>('/api/workspace', token);
+  return apiRequest<{ budget: BudgetState | null; accounts: BankAccount[]; expenses: ExpenseEntry[]; scenarios: Scenario[]; incomes: IncomeEntry[]; loans: LoanReceivable[]; periods: MonthlyRecords; transfers: AccountTransfer[]; deposits: ExternalDeposit[] }>('/api/workspace', token);
 }
 
 export const saveBudget = (token: string, state: BudgetState) => apiRequest('/api/budget', token, 'PUT', state);
@@ -19,6 +19,8 @@ export const deleteExpense = (token: string, expenseId: string) => apiRequest<{ 
 type BalanceChanges = { accounts: { id: string; balance: number }[] };
 export const createAccountTransfer = (token: string, transfer: AccountTransfer & { fromAccountId: string; toAccountId: string }) => apiRequest<BalanceChanges>('/api/transfers', token, 'POST', transfer);
 export const deleteAccountTransfer = (token: string, transferId: string) => apiRequest<BalanceChanges>('/api/transfers', token, 'DELETE', { transferId });
+export const createExternalDeposit = (token: string, deposit: ExternalDeposit & { accountId: string }) => apiRequest<{ balance: number }>('/api/external-deposits', token, 'POST', deposit);
+export const deleteExternalDeposit = (token: string, depositId: string) => apiRequest<{ balance: number | null }>('/api/external-deposits', token, 'DELETE', { depositId });
 export const saveExpenses = (token: string, expenses: ExpenseEntry[]) => apiRequest('/api/expenses', token, 'PUT', { expenses });
 export const saveScenarios = (token: string, scenarios: Scenario[]) => apiRequest('/api/scenarios', token, 'PUT', { scenarios });
 export const saveFinancialRecords = (token: string, records: { incomes: IncomeEntry[]; periods: MonthlyRecords }) => apiRequest('/api/financial-records', token, 'PUT', records);
