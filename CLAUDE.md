@@ -59,7 +59,7 @@ Permanent instructions for Claude Code in this project.
 - **Data flow**: component → function in `src/lib/api.ts` → `src/app/api/.../route.ts` → Supabase (user-scoped client) → RLS. Do not call Supabase tables directly from components; Auth (sign in/out, session) is the only exception, handled with the browser client.
 - **API routes** follow this pattern; keep it for new endpoints:
   1. `const { db } = await getUserClient(request)` (validates the `Authorization: Bearer <token>` header).
-  2. `await readJson(request)` and validate the body with a type guard; throw `ApiError('<Spanish message>')` if invalid.
+  2. `await readJson(request)` and validate the body with a type guard; throw `ApiError('<Spanish message>')` if invalid (user-facing, so it stays in Spanish).
   3. Call the database, preferably through an RPC (`db.rpc(...)`) when the operation touches several rows or tables.
   4. Return `Response.json(...)`; wrap everything in `try { … } catch (error) { return jsonError(error); }`.
 - **Validation**: every request body is validated on the server before reaching the database. Reusable validators live in `src/lib/supabase/server.ts`. Database `check` constraints are the second barrier, not the only one.
@@ -79,7 +79,7 @@ Permanent instructions for Claude Code in this project.
 
 ## Code conventions
 - TypeScript strict; avoid `any`. For `unknown` input, narrow it with type guards.
-- Identifiers (variables, functions, types, files) in English. Text shown to the user (UI, `ApiError` messages, toasts) in Spanish. Comments and documentation in Spanish.
+- **Language**: everything is in English (identifiers, file names, code comments, SQL comments, documentation, test names, commits, PRs, and skills). The only exception is text shown to the end user (UI, `ApiError` messages, toasts), which stays in Spanish because the app is for users in Colombia. Do not mix languages within a comment, doc section, or message.
 - Components: one component per file in PascalCase, default export, styles in `Component.module.scss` next to it.
 - Use the `@/` alias for imports from `src/`.
 - Keep functions small and single-purpose. Move pure logic (calculations, formatting) to `src/lib/` so it can be tested.
@@ -96,7 +96,7 @@ Permanent instructions for Claude Code in this project.
 
 ## Testing
 - Framework: **Vitest**. Run all tests with `corepack pnpm test`, or one file with `corepack pnpm test tests/lib/budget.test.ts`.
-- Test names (`describe`/`it`) are written in Spanish, like the rest of the documentation.
+- Test names (`describe`/`it`) are written in English.
 - Current coverage: pure functions in `src/lib/budget.ts` and request validators in `src/lib/supabase/server.ts`.
 - Every new pure function in `src/lib/` and every new request validator must have at least one test, covering the valid case and the rejection cases (edge cases: zero, negatives, limits, wrong formats).
 - Do not test against the real Supabase project. API routes and UI components are not covered yet; do not add Testing Library, jsdom, or mocks without asking.
@@ -141,7 +141,7 @@ Permanent instructions for Claude Code in this project.
 - Do not modify `legacy/` or `.agents/skills/`.
 
 ## Communication preferences
-- Respond in Spanish, clearly and concisely.
+- Respond in English, clearly and concisely.
 - When there are several options, recommend one and explain why.
 - If something is unclear, ask me before assuming.
 
